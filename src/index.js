@@ -1,4 +1,8 @@
+import { terminalAssetResponse } from './terminal-assets.js';
+import { trafficUpdate } from './traffic.js';
 import { UI_STYLES, UI_CLIENT_JS, navigationHtml, escapeHtml } from './ui.js';
+import { loadIdentity, authenticate, changeLogin, loginCookie } from './identity.js';
+import { loginPageHtml } from './login-page.js';
 import {
   normalizePolicy,
   intervalForUpdate,
@@ -11,14 +15,13 @@ import { terminalPageHtml } from './terminal-page.js';
 import { TERMINAL_CLIENT_JS } from './terminal-client.js';
 import { NUM_TICKER_JS } from './num-ticker.js';
 import { DOM_PATCH_JS } from './dom-patch.js';
-import agentBundle from './cfmon-term.tar.gz';
+import { latestRelease, releaseInstaller, installCommand } from './binary-install.js';
 import {
   issuePresenceTicket,
   issueTerminalTicket,
   verifyTicket,
   deriveAgentToken,
   verifyAgentToken,
-  safeEqual,
 } from './terminal-auth.js';
 
 export { PresenceHub, AgentHub, TerminalRoom };
@@ -75,8 +78,20 @@ async function listLiveTermSessions(env, nodeId, roomState) {
   return live;
 }
 
-async function handleRequest(request, env, ctx) {
+async function handleRequest(request, env, ctx, updateAttempt = 0) {
     const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname.startsWith('/terminal-assets/')) return terminalAssetResponse(url.pathname);
+    // 公共安装文件不依赖后台页面、节点配置或数据库认证初始化。
+    if (request.method === 'GET' && url.pathname === '/install.sh') {
+      try {
+        const manifest = await latestRelease();
+        const script = await releaseInstaller(manifest);
+        return new Response(script, { headers: {
+          'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store',
+          'X-CFMonitor-SHA256': manifest.installer.sha256, 'X-CFMonitor-Version': manifest.version,
+        } });
+      } catch { return new Response('最新 Release 暂不可用或缺少配套安装文件，请检查正式发布状态', { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+    }
     const host = url.origin;
     const myDomain = url.hostname;
 
@@ -129,7 +144,9 @@ async function handleRequest(request, env, ctx) {
           virt: "TEXT DEFAULT ''",
           reset_day: "TEXT DEFAULT '1'",
           term_epoch: "INTEGER DEFAULT 0",
-          term_version: "TEXT DEFAULT ''"
+          term_version: "TEXT DEFAULT ''",
+          traffic_revision: "INTEGER DEFAULT 0",
+          traffic_state: "TEXT DEFAULT '{}'"
         };
 
         for (const [colName, colDef] of Object.entries(newCols)) {
@@ -164,49 +181,26 @@ async function handleRequest(request, env, ctx) {
     // ==========================================
     // 1. 认证机制与全局设置加载
     // ==========================================
-    // 认证：用户名/密码优先取环境变量（CF 控制台 → 设置 → 变量和机密），
-    // 未配置时保持旧行为：用户名 admin、密码 API_SECRET。
-    const authUsername = String(env.ADMIN_USER || 'admin').trim() || 'admin';
-    const authPassword = String(env.ADMIN_PASS || env.API_SECRET || '');
-    const LATIN1 = (bytes) => {
-      let s = '';
-      for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-      return s;
-    };
-    const checkAuth = (req) => {
-      if (!authPassword) return false;
-      const authHeader = req.headers.get('Authorization');
-      if (!authHeader) return false;
-      const [scheme, encoded] = authHeader.split(' ');
-      if (String(scheme).toLowerCase() !== 'basic' || !encoded) return false;
-      let bytes = null;
-      try {
-        const raw = atob(encoded);
-        bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-      } catch {
-        return false;
-      }
-      // 浏览器对 Basic 凭据的编码可能是 UTF-8，也可能是 Latin-1，两种都试。
-      const candidates = [];
-      try { candidates.push(new TextDecoder('utf-8').decode(bytes)); } catch {}
-      candidates.push(LATIN1(bytes));
-      for (const decoded of candidates) {
-        const sep = decoded.indexOf(':');
-        if (sep < 0) continue;
-        const username = decoded.slice(0, sep);
-        const password = decoded.slice(sep + 1);
-        // 密码里允许出现冒号，只按第一个冒号切分。
-        if (safeEqual(username, authUsername) && safeEqual(password, authPassword)) return true;
-      }
-      return false;
-    };
+    // 数据库为认证配置的权威来源，环境变量仅用于首次迁移；失败关闭，绝不回退为空密钥。
+    let identity;
+    try { identity = await loadIdentity(env); }
+    catch (error) {
+      // 仅记录异常类型和消息，避免把环境变量、请求内容或认证值写入日志。
+      console.error('认证配置初始化失败', {
+        name: typeof error?.name === 'string' ? error.name : 'UnknownError',
+        message: typeof error?.message === 'string' ? error.message : '无可用错误信息',
+      });
+      return new Response('认证配置暂不可读取，请检查数据库绑定与服务日志', { status: 503 });
+    }
+    env = { ...env, API_SECRET: identity.secret };
+    const authUsername = identity.admin?.username || 'admin';
+    let authResult;
+    const checkAuth = () => authResult ||= authenticate(request, identity);
 
     // 全站统一一个 Basic realm：浏览器按 realm 缓存凭据，
     // 后台标题与站点标题各用一个 realm 会导致反复弹登录框。
     const AUTH_REALM = 'CF-Monitor';
-    const authConfigTag = (env.ADMIN_USER ? 'user:env' : 'user:default')
-      + ',' + (env.ADMIN_PASS ? 'pass:env' : (env.API_SECRET ? 'pass:api' : 'pass:none'));
+    const authConfigTag = identity.admin ? 'user:db,pass:db' : 'user:none,pass:none';
     const authResponse = () => new Response('Unauthorized', {
       status: 401,
       headers: {
@@ -244,18 +238,55 @@ async function handleRequest(request, env, ctx) {
     const hubFor = (nodeId) => env.AGENT_HUB.get(env.AGENT_HUB.idFromName(String(nodeId)));
     const clientIp = request.headers.get('CF-Connecting-IP') || '';
     const isUpgrade = (request.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
+    if (request.method === 'GET' && url.pathname === '/login') {
+      return new Response(loginPageHtml(url.searchParams.get('next') || sys.admin_path), {
+        headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' },
+      });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+      if (request.headers.get('Origin') !== url.origin) return jsonOut({ error: '请从本站登录页面提交' }, 403);
+      let data;
+      try { data = await request.json(); } catch { return jsonOut({ error: '登录请求格式错误' }, 400); }
+      const username = String(data.username || '');
+      const password = String(data.password || '');
+      if (username.length > 80 || password.length > 256) return jsonOut({ error: '账号或密码格式错误' }, 400);
+      const basic = btoa(Array.from(new TextEncoder().encode(username + ':' + password), b => String.fromCharCode(b)).join(''));
+      const loginRequest = new Request(request.url, { headers: { Authorization: 'Basic ' + basic } });
+      if (!await authenticate(loginRequest, identity)) return jsonOut({ error: '账号或密码不正确' }, 401);
+      if (!identity.secret) return jsonOut({ error: '通信密钥尚未初始化，请核对服务端配置' }, 503);
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Set-Cookie': await loginCookie(identity) },
+      });
+    }
     const sameOrigin = (req, target) => {
       const origin = req.headers.get('Origin');
       if (!origin) return true; // non-browser clients (agent) may omit Origin
       try { return new URL(origin).host === target.host; } catch { return false; }
     };
 
+    // 节点菜单使用既有节点通信密钥取得升级脚本；不签发额外票据。
+    if (request.method === 'POST' && url.pathname === '/agent/upgrade-manifest') {
+      try {
+        const data = await request.json();
+        if (!env.API_SECRET || data.secret !== env.API_SECRET || typeof data.id !== 'string' || !data.id || data.id.length > 64) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        const node = await env.DB.prepare('SELECT id FROM servers WHERE id = ?').bind(data.id).first();
+        if (!node) return new Response('Node not found', { status: 404 });
+        const manifest = await latestRelease();
+        const script = await releaseInstaller(manifest);
+        return Response.json({ version: manifest.version, installer: script, sha256: manifest.installer.sha256 }, {
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      } catch { return new Response('升级清单不可用', { status: 503 }); }
+    }
+
     // ==========================================
     // 在线人群票据与 WebSocket（动态频率）
     // ==========================================
     if (request.method === 'POST' && url.pathname === '/api/presence/ticket') {
       let role = 'public';
-      if (checkAuth(request)) role = 'admin';
+      if ((await checkAuth())) role = 'admin';
       else if (String(sys.is_public) !== 'true') return authResponse(sys.site_title);
       const ticket = await issuePresenceTicket(env, role);
       return jsonOut({ ticket, role, expires_in: 60 });
@@ -275,7 +306,7 @@ async function handleRequest(request, env, ctx) {
     }
 
     if (request.method === 'GET' && url.pathname === '/api/presence/status') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       const res = await env.PRESENCE.get(env.PRESENCE.idFromName('global')).fetch('https://presence.internal/status');
       return res;
     }
@@ -283,15 +314,7 @@ async function handleRequest(request, env, ctx) {
     // ==========================================
     // 网页终端：页面、票据、WS 与会话
     // ==========================================
-    if (request.method === 'GET' && url.pathname === '/dl/cfmon-term.tar.gz') {
-      return new Response(agentBundle, {
-        headers: {
-          'Content-Type': 'application/gzip',
-          'Content-Disposition': 'attachment; filename="cfmon-term.tar.gz"',
-          'Cache-Control': 'public, max-age=3600',
-        },
-      });
-    }
+
 
     if (request.method === 'GET' && url.pathname === `${sys.admin_path}/terminal.js`) {
       // Client code contains no secrets; keep it loadable by the Basic-protected page
@@ -306,7 +329,7 @@ async function handleRequest(request, env, ctx) {
     }
 
     if (request.method === 'GET' && url.pathname === `${sys.admin_path}/terminal`) {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       const nodeId = url.searchParams.get('node') || '';
       const node = nodeId
         ? await env.DB.prepare('SELECT id, name, agent_os FROM servers WHERE id = ?').bind(nodeId).first()
@@ -331,7 +354,7 @@ async function handleRequest(request, env, ctx) {
     }
 
     if (request.method === 'POST' && url.pathname === '/api/term/session') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       if (String(sys.terminal_enabled) !== 'true') return jsonOut({ error: 'terminal_disabled', message: '网页终端未开启' }, 403);
       let body = {};
       try { body = await request.json(); } catch {}
@@ -441,7 +464,7 @@ async function handleRequest(request, env, ctx) {
 
     // 关闭终端会话：页面关闭/点“关闭”时立即释放名额，不必等保留期。
     if (request.method === 'POST' && url.pathname === '/api/term/close') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       let body = {};
       try { body = await request.json(); } catch {}
       const sessionId = String(body.session || '');
@@ -458,7 +481,7 @@ async function handleRequest(request, env, ctx) {
 
 
     if (request.method === 'POST' && url.pathname === '/api/term/reattach') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       if (String(sys.terminal_enabled) !== 'true') return jsonOut({ error: 'terminal_disabled' }, 403);
       let body = {};
       try { body = await request.json(); } catch {}
@@ -555,7 +578,7 @@ async function handleRequest(request, env, ctx) {
     }
 
     if (request.method === 'GET' && url.pathname === '/api/term/state') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       const sessionId = String(url.searchParams.get('session') || '');
       if (!sessionId) return jsonOut({ error: 'missing_session' }, 400);
       return roomFor(sessionId).fetch('https://room/state');
@@ -584,31 +607,23 @@ async function handleRequest(request, env, ctx) {
 
     // 安全获取命令 (使用字符串拼接拆分敏感词，防 CF UI 编辑器直接拦截)
     const getCmds = async (s) => {
-        let cmd = ''; let unCmd = '';
-        const osType = s.agent_os === 'alpine' ? 'alpine' : (s.agent_os === 'windows' ? 'windows' : 'debian');
+        const osType = s.agent_os || 'auto';
+        const windowsCmd = `i`+'rm' + ` "${host}/install.ps1?id=${s.id}&secret=${env.API_SECRET}" | ` + `i`+'ex';
+        const windowsUnCmd = `Stop-ScheduledTask -TaskName CFProbeAgent -EA 0; Unregister-ScheduledTask -TaskName CFProbeAgent -Confirm:$false -EA 0; `+`R`+`emove-Item -Path C:\\ProgramData\\CFProbe -Recurse -Force -EA 0; Write-Host Uninstall_Success`;
         // API_SECRET 仍是探针通信密钥；缺失时不要让后台渲染直接抛异常（会显示 1101）。
         if (!env.API_SECRET) {
-            return { cmd: '未配置 API_SECRET：请先在 Worker 的变量/机密中设置，再复制安装命令', unCmd: '', osType };
+            const message = '未配置 API_SECRET：请先在 Worker 的变量/机密中设置，再复制安装命令';
+            return { cmd: message, linuxCmd: message, windowsCmd: message, unCmd: '', linuxUnCmd: '', windowsUnCmd: '', osType };
         }
-        if (osType === 'windows') {
-            cmd = `i`+'rm' + ` "${host}/install.ps1?id=${s.id}&secret=${env.API_SECRET}" | ` + `i`+'ex';
-            unCmd = `Stop-ScheduledTask -TaskName CFProbeAgent -EA 0; Unregister-ScheduledTask -TaskName CFProbeAgent -Confirm:$false -EA 0; `+`R`+`emove-Item -Path C:\\ProgramData\\CFProbe -Recurse -Force -EA 0; Write-Host Uninstall_Success`;
-        } else {
-            const shellType = osType === 'alpine' ? 'sh' : 'bash';
-            let termToken = '';
-            try {
-                termToken = await deriveAgentToken(env, s.id, s.term_epoch || 0);
-            } catch (e) {
-                termToken = ''; // 取不到终端 token 时只更新指标，不影响安装
-            }
-            cmd = `c`+'url -sL' + ` ${host}/install.sh?os=${osType} | ${shellType} -s ${s.id} ${env.API_SECRET} ${termToken}`;
-            if (osType === 'alpine') {
-                unCmd = `rc-service cf-probe stop; rc-update del cf-probe default; `+`r`+`m -f /et`+`c/init.d/cf-probe /us`+`r/local/bin/cf-probe.sh; echo Uninstall_Success`;
-            } else {
-                unCmd = `sys`+`temctl stop cf-probe.service; sys`+`temctl disable cf-probe.service; `+`r`+`m -f /et`+`c/sys`+`temd/system/cf-probe.service /us`+`r/local/bin/cf-probe.sh; sys`+`temctl daemon-reload; echo Uninstall_Success`;
-            }
-        }
-        return { cmd, unCmd, osType };
+        const termToken = await deriveAgentToken(env, s.id, s.term_epoch || 0);
+        const linuxCmd = await installCommand(host, {
+              worker_url: host, node_id: s.id, secret: env.API_SECRET, token: termToken,
+              report_interval: Number(sys.report_interval) || 5,
+              ping_ct: sys.ping_node_ct, ping_cu: sys.ping_node_cu, ping_cm: sys.ping_node_cm,
+        });
+        const linuxUnCmd = await installCommand(host, {}, 'uninstall');
+        return { cmd: osType === 'windows' ? windowsCmd : linuxCmd, unCmd: osType === 'windows' ? windowsUnCmd : linuxUnCmd,
+          linuxCmd, windowsCmd, linuxUnCmd, windowsUnCmd, osType };
     };
 
     const sendTelegram = async (msg) => {
@@ -655,8 +670,10 @@ async function handleRequest(request, env, ctx) {
             <span style="margin-right: 15px;">👁️ 历史总访问：<b style="color: #3b82f6;">${sys.visits_total || 0}</b> 次</span>
             <span>🔥 今日访问：<b style="color: #10b981;">${sys.visits_today || 0}</b> 次</span>
         </div>
+        <!-- 暂时隐藏页脚署名与推广链接；需要恢复时移除本注释即可。
         Powered by <a href="https://github.com/a63414262/CF-Server-Monitor-Pro" target="_blank" style="color: #3b82f6; text-decoration: none; font-weight: 600;">CF-Server-Monitor-Pro (Gossip Edition)</a> | 
         <a href="https://www.youtube.com/@%E7%A7%91%E6%8A%80KKK" target="_blank" style="color: #ef4444; text-decoration: none; font-weight: 600;">▶️ 小K分享频道</a>
+        -->
       </div>
     `;
 
@@ -694,7 +711,7 @@ async function handleRequest(request, env, ctx) {
     // 单个服务器详情 JSON API
     // ==========================================
     if (request.method === 'GET' && url.pathname === '/api/server') {
-      if (sys.is_public !== 'true' && !checkAuth(request)) return authResponse(sys.site_title);
+      if (sys.is_public !== 'true' && !(await checkAuth())) return authResponse(sys.site_title);
       const id = url.searchParams.get('id');
       if (!id) return new Response('Miss ID', { status: 400 });
       const server = await env.DB.prepare('SELECT * FROM servers WHERE id = ?').bind(id).first();
@@ -884,11 +901,11 @@ async function handleRequest(request, env, ctx) {
                 await tgSend(chatId, mainMenuText, mainMenuKb);
             }
             else if (cmd === '/add') {
-                if (cmdParts.length < 3) {
-                    await tgSend(chatId, '❌ <b>格式错误</b>\n正确用法: <code>/add &lt;名称&gt; &lt;系统&gt;</code>\n系统可选: debian / alpine / windows\n\n例: <code>/add 香港VPS debian</code>');
+                if (cmdParts.length < 2) {
+                    await tgSend(chatId, '❌ <b>格式错误</b>\n正确用法: <code>/add &lt;名称&gt;</code>\n安装后自动识别系统，无需指定环境。\n\n例: <code>/add 香港VPS</code>');
                 } else {
                     const name = cmdParts[1];
-                    const agentOs = cmdParts[2].toLowerCase();
+                    const agentOs = 'auto';
                     const id = crypto.randomUUID();
                     await env.DB.prepare(`
                       INSERT INTO servers 
@@ -968,9 +985,14 @@ async function handleRequest(request, env, ctx) {
     // 后台管理 API
     // ==========================================
     if (request.method === 'POST' && url.pathname === sys.admin_path + '/api') {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) return jsonOut({ error: '请从本站后台提交' }, 403);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       try {
         const data = await request.json();
+        if (data.action === 'change_login') {
+          const result = await changeLogin(env, identity, data);
+          return jsonOut(result, result.status || 200);
+        }
         if (data.action === 'save_settings') {
           if (String(data.settings.frequency_mode || '') === 'dynamic') {
             const policy = normalizePolicy({
@@ -1037,7 +1059,7 @@ async function handleRequest(request, env, ctx) {
             INSERT INTO servers 
             (id, name, cpu, ram, disk, load_avg, uptime, last_updated, ram_total, net_rx, net_tx, net_in_speed, net_out_speed, os, cpu_info, arch, boot_time, ram_used, swap_total, swap_used, disk_total, disk_used, processes, tcp_conn, udp_conn, country, ip_v4, ip_v6, server_group, price, expire_date, bandwidth, traffic_limit, ping_ct, ping_cu, ping_cm, ping_bd, monthly_rx, monthly_tx, last_rx, last_tx, reset_month, agent_os, history, is_hidden, reset_day) 
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).bind(id, name, '0', '0', '0', '0', '0', 0, '0', '0', '0', '0', '0', '', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', '0', '0', '默认分组', '免费', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', data.agent_os || 'debian', '{}', 'false', '1').run();
+          `).bind(id, name, '0', '0', '0', '0', '0', 0, '0', '0', '0', '0', '0', '', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', '0', '0', '默认分组', '免费', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', 'auto', '{}', 'false', '1').run();
           return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
         } 
         else if (data.action === 'delete') {
@@ -1046,8 +1068,8 @@ async function handleRequest(request, env, ctx) {
         } 
         else if (data.action === 'edit') {
           await env.DB.prepare(`
-            UPDATE servers SET name = ?, server_group = ?, price = ?, expire_date = ?, bandwidth = ?, traffic_limit = ?, agent_os = ?, is_hidden = ?, reset_day = ? WHERE id = ?
-          `).bind(data.name || 'Unnamed', data.server_group || '默认分组', data.price || '', data.expire_date || '', data.bandwidth || '', data.traffic_limit || '', data.agent_os || 'debian', data.is_hidden || 'false', data.reset_day || '1', data.id).run();
+            UPDATE servers SET name = ?, server_group = ?, price = ?, expire_date = ?, bandwidth = ?, traffic_limit = ?, is_hidden = ?, reset_day = ? WHERE id = ?
+          `).bind(data.name || 'Unnamed', data.server_group || '默认分组', data.price || '', data.expire_date || '', data.bandwidth || '', data.traffic_limit || '', data.is_hidden || 'false', data.reset_day || '1', data.id).run();
           return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
         }
         else if (data.action === 'pull_github') {
@@ -1069,7 +1091,7 @@ async function handleRequest(request, env, ctx) {
     // 后台管理 UI
     // ==========================================
     if (request.method === 'GET' && url.pathname === sys.admin_path) {
-      if (!checkAuth(request)) return authResponse(sys.admin_title);
+      if (!(await checkAuth())) return authResponse(sys.admin_title);
       const { results } = await env.DB.prepare('SELECT id, name, last_updated, server_group, price, expire_date, bandwidth, traffic_limit, agent_os, is_hidden, reset_day, term_epoch, term_version FROM servers').all();
       const now = Date.now();
       const offlineThresMs = effectiveOfflineMs(sys);
@@ -1082,25 +1104,28 @@ async function handleRequest(request, env, ctx) {
           const hiddenBadge = s.is_hidden === 'true' ? '<span style="background:#64748b; color:white; padding:2px 6px; border-radius:4px; font-size:12px; margin-left:5px;">已隐藏</span>' : '';
           
           const cmds = await getCmds(s);
-          const cmd = cmds.cmd; const unCmd = cmds.unCmd; const osType = cmds.osType;
+          const osType = cmds.osType;
+          const osLabel = ({ auto: '待探针识别', windows: 'Windows', container: '容器', alpine: 'Alpine Linux', debian: 'Linux', linux: 'Linux' })[osType] || '待探针识别';
           
           trs += `
             <tr>
               <td data-label="节点">${s.name} ${hiddenBadge}</td>
               <td data-label="分组">${s.server_group || '默认分组'}</td>
-              <td data-label="系统"><span style="background:#e2e8f0; color:#475569; padding:2px 6px; border-radius:4px; font-size:12px;">${osType}</span></td>
+              <td data-label="系统"><span style="background:#e2e8f0; color:#475569; padding:2px 6px; border-radius:4px; font-size:12px;">${osLabel}</span></td>
               <td data-label="状态">${status}</td>
               <td>
                 <div style="display:flex; flex-direction:column; gap:6px;">
                   <div class="install-actions">
-                    <input aria-label="${escapeHtml(s.name)}的安装命令" type="text" readonly value='${cmd}' style="width:200px; padding:6px; border:1px solid #ccc; border-radius:4px;" id="cmd-${s.id}">
-                    <button onclick="copyCmd('${s.id}')" class="btn btn-green" style="white-space:nowrap;">复制安装</button>
-                    <input type="hidden" id="uncmd-${s.id}" value='${unCmd}'>
-                    <button onclick="copyUnCmd('${s.id}')" class="btn btn-gray" style="white-space:nowrap;">复制卸载</button>
+                    <input type="hidden" id="cmd-${s.id}" value='${escapeHtml(cmds.linuxCmd)}'>
+                    <input type="hidden" id="win-cmd-${s.id}" value='${escapeHtml(cmds.windowsCmd)}'>
+                    <input type="hidden" id="uncmd-${s.id}" value='${escapeHtml(cmds.linuxUnCmd)}'>
+                    <input type="hidden" id="win-uncmd-${s.id}" value='${escapeHtml(cmds.windowsUnCmd)}'>
+                    <button onclick="openInstallModal('${s.id}', false)" class="btn btn-green" style="white-space:nowrap;">安装探针</button>
+                    <button onclick="openInstallModal('${s.id}', true)" class="btn btn-gray" style="white-space:nowrap;">卸载探针</button>
                   </div>
                   <div class="node-actions">
                     <button onclick="openTerminal('${s.id}')" class="btn btn-blue" style="white-space:nowrap;" ${String(sys.terminal_enabled) === 'true' && s.agent_os !== 'windows' ? '' : 'disabled title="请先在系统设置开启网页终端，Windows 节点不支持"'}>终端</button>
-                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${osType}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}')" class="btn btn-blue" style="white-space:nowrap;">编辑信息</button>
+                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}')" class="btn btn-blue" style="white-space:nowrap;">编辑信息</button>
                     <button onclick="deleteServer('${s.id}')" class="btn btn-red" style="white-space:nowrap;">删除节点</button>
                   </div>
                 </div>
@@ -1145,11 +1170,7 @@ async function handleRequest(request, env, ctx) {
           <label class="admin-search" for="admin-search">查找已配置节点<input id="admin-search" type="search" placeholder="搜索节点名称、分组或系统"></label><p id="admin-search-status" class="results-meta" role="status"></p>
           <div class="node-create">
             <label for="newName">节点名称<input type="text" id="newName" placeholder="例如：香港边缘节点"></label>
-            <label for="newOs">运行环境<select id="newOs">
-              <option value="debian">Linux (Systemd)</option>
-              <option value="alpine">Alpine (OpenRC)</option>
-              <option value="windows">Windows (PowerShell)</option>
-            </select></label>
+            <p class="section-caption">安装时自动识别 Linux、Windows 或容器，无需预选系统。</p>
             <button id="btn-add-server" onclick="addServer()" class="btn btn-blue" style="padding: 9px 15px;">+ 添加新服务器</button>
 
           </div>
@@ -1192,6 +1213,14 @@ async function handleRequest(request, env, ctx) {
               </div>
               <div class="form-group">
                 <label for="cfg_site_title">前台看板标题</label> <input type="text" id="cfg_site_title" value="${sys.site_title}">
+              </div>
+              <div class="form-group" style="grid-column:1/-1">
+                <label for="login_username">管理登录账号（保存到数据库）</label>
+                <input id="login_username" autocomplete="username" maxlength="80" value="${escapeHtml(authUsername)}">
+                <label for="login_current">原密码</label><input id="login_current" type="password" autocomplete="current-password" maxlength="256">
+                <label for="login_password">新密码（12–256 字符）</label><input id="login_password" type="password" autocomplete="new-password" minlength="12" maxlength="256">
+                <button type="button" class="btn btn-blue" onclick="saveLogin(this)">保存登录信息</button>
+                <small>修改后重新登录；探针密钥和终端 token 保持原值。</small>
               </div>
               <div class="form-group">
                 <label for="cfg_admin_title">后台标签栏名称</label> <input type="text" id="cfg_admin_title" value="${sys.admin_title}">
@@ -1302,6 +1331,20 @@ async function handleRequest(request, env, ctx) {
           <div class="settings-save"><p>修改后统一保存生效</p><button id="btn-save-settings" onclick="saveSettings()" class="btn btn-blue">保存全局设置</button></div>
         </details>
 
+        <div id="installModal" class="modal">
+          <div class="modal-content agent-command">
+            <h3 id="install-title">安装探针</h3>
+            <p class="section-caption">在目标机器对应的终端中运行。系统环境由探针识别并上报，不绑定节点类型。</p>
+            <label for="install-linux">Linux / 容器终端</label>
+            <textarea id="install-linux" readonly rows="4" spellcheck="false"></textarea>
+            <button class="btn btn-green" onclick="copyInstallCommand('install-linux')">复制 Linux / 容器命令</button>
+            <label for="install-windows">Windows 管理员 PowerShell</label>
+            <textarea id="install-windows" readonly rows="3" spellcheck="false"></textarea>
+            <button class="btn btn-blue" onclick="copyInstallCommand('install-windows')">复制 Windows 命令</button>
+            <p id="install-feedback" class="inline-feedback" role="status" hidden></p>
+            <div class="actions"><button class="btn btn-gray" data-modal-close onclick="closeInstallModal()">关闭</button></div>
+          </div>
+        </div>
         <div id="editModal" class="modal">
           <div class="modal-content">
             <h3 style="margin-top:0;">编辑服务器信息</h3><p id="edit-feedback" class="inline-feedback" role="status" hidden></p>
@@ -1310,11 +1353,6 @@ async function handleRequest(request, env, ctx) {
             <label for="editHidden">前台可见性</label> <select id="editHidden" style="background:var(--ui-surface);">
               <option value="false">显示 (默认)</option>
               <option value="true">隐藏 (不在前台大盘展示)</option>
-            </select>
-            <label for="editOs">服务器系统环境</label> <select id="editOs" style="background:var(--ui-surface);">
-              <option value="debian">Linux (Debian/Ubuntu/CentOS/Systemd)</option>
-              <option value="alpine">Alpine Linux (OpenRC/Ash)</option>
-              <option value="windows">Windows (PowerShell)</option>
             </select>
             <label for="editGroup">分组名称</label> <input type="text" id="editGroup" placeholder="如：美国 VPS">
             <label for="editPrice">价格 (支持外币识别如: 10USD/月, 5EUR/年)</label> <input type="text" id="editPrice" placeholder="如：10USD/Year 或 免费">
@@ -1393,6 +1431,11 @@ async function handleRequest(request, env, ctx) {
               return false;
             } finally { if (button) button.disabled = false; }
           }
+          async function saveLogin(button) {
+            const saved = await adminRequest({ action: 'change_login', username: document.getElementById('login_username').value,
+              current_password: document.getElementById('login_current').value, password: document.getElementById('login_password').value }, button);
+            if (saved) { document.getElementById('login_current').value = ''; document.getElementById('login_password').value = ''; location.assign('/login?next=' + encodeURIComponent(location.pathname)); }
+          }
           async function saveSettings() {
             const data = {
               action: 'save_settings',
@@ -1443,27 +1486,32 @@ async function handleRequest(request, env, ctx) {
             const field = document.getElementById('newName');
             const name = field.value.trim();
             if (!name) { field.setCustomValidity('请输入节点名称'); field.reportValidity(); return; }
-            const agentOs = document.getElementById('newOs').value;
-            if (await adminRequest({ action: 'add', name, agent_os: agentOs }, document.getElementById('btn-add-server'))) location.reload();
+            if (await adminRequest({ action: 'add', name }, document.getElementById('btn-add-server'))) location.reload();
           }
           async function deleteServer(id) {
             if (!confirm('确定要删除这个节点吗？')) return;
             if (await adminRequest({ action: 'delete', id })) location.reload();
           }
-          function copyCmd(id) {
-            const input = document.getElementById('cmd-' + id);
-            input.select(); document.execCommand('copy');
-            alert('✅ 安装命令已复制！去对应操作系统的 VPS 上执行即可。');
+          function openInstallModal(id, uninstall) {
+            const prefix = uninstall ? 'uncmd-' : 'cmd-';
+            document.getElementById('install-title').textContent = uninstall ? '卸载探针' : '安装探针';
+            document.getElementById('install-linux').value = document.getElementById(prefix + id).value;
+            document.getElementById('install-windows').value = document.getElementById('win-' + prefix + id).value;
+            document.getElementById('install-feedback').hidden = true;
+            document.getElementById('installModal').style.display = 'block';
           }
-          function copyUnCmd(id) {
-            const val = document.getElementById('uncmd-' + id).value;
-            const temp = document.createElement('textarea');
-            temp.value = val;
-            document.body.appendChild(temp);
-            temp.select();
-            document.execCommand('copy');
-            document.body.removeChild(temp);
-            alert('✅ 卸载命令已复制！去对应 VPS 执行即可完全清理探针残留。');
+          function closeInstallModal() { document.getElementById('installModal').style.display = 'none'; }
+          async function copyInstallCommand(fieldId) {
+            const field = document.getElementById(fieldId);
+            const feedback = document.getElementById('install-feedback');
+            let copied = false;
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(field.value); copied = true; }
+            } catch (e) {}
+            if (!copied) { field.focus(); field.select(); try { copied = document.execCommand('copy'); } catch (e) {} }
+            feedback.hidden = false;
+            feedback.classList.toggle('is-success', copied);
+            feedback.textContent = copied ? '命令已复制，请到目标机器终端粘贴运行。' : '浏览器未允许自动复制，已选中命令，请手动复制。';
           }
           function openTerminal(id) {
             const url = '${sys.admin_path}/terminal?node=' + encodeURIComponent(id);
@@ -1471,11 +1519,10 @@ async function handleRequest(request, env, ctx) {
             const win = window.open(url, '_blank');
             if (!win) location.href = url;
           }
-          function openEditModal(id, name, group, price, expire, bw, traffic, osType, isHidden, resetDay) {
+          function openEditModal(id, name, group, price, expire, bw, traffic, isHidden, resetDay) {
             document.getElementById('editId').value = id;
             document.getElementById('editName').value = name || '';
             document.getElementById('editHidden').value = isHidden === 'true' ? 'true' : 'false';
-            document.getElementById('editOs').value = osType || 'debian';
             document.getElementById('editGroup').value = group || '默认分组';
             document.getElementById('editPrice').value = price || '免费';
             document.getElementById('editExpire').value = expire || '';
@@ -1490,7 +1537,6 @@ async function handleRequest(request, env, ctx) {
               action: 'edit', 
               id: document.getElementById('editId').value,
               name: document.getElementById('editName').value,
-              agent_os: document.getElementById('editOs').value,
               server_group: document.getElementById('editGroup').value, price: document.getElementById('editPrice').value,
               expire_date: document.getElementById('editExpire').value, bandwidth: document.getElementById('editBandwidth').value,
               traffic_limit: document.getElementById('editTraffic').value,
@@ -1742,6 +1788,7 @@ while ($true) {
         id = $SERVER_ID
         secret = $SECRET
         metrics = @{
+            agent_os = "windows"
             cpu = "$CPU"
             ram = "$RAM_PCT"
             ram_total = "$RAM_TOTAL"
@@ -1824,289 +1871,6 @@ Invoke-Expression $script
     }
 
     // ==========================================
-    // Linux/Alpine 探针安装脚本 (/install.sh)
-    // ==========================================
-    if (request.method === 'GET' && url.pathname === '/install.sh') {
-      const cfg = await getAgentConfig();
-      const osType = url.searchParams.get('os') || 'debian';
-      const sh_bin = osType === 'alpine' ? "/bin/sh" : "/bin/bash";
-
-      let realBashScript = `#!${sh_bin}
-SERVER_ID=\$1
-SECRET=\$2
-WORKER_URL="${host}/update"
-
-if [ -z "\$SERVER_ID" ] || [ -z "\$SECRET" ]; then echo "错误: 缺少参数。"; exit 1; fi
-echo "开始安装全面增强版 CF Probe Agent (${osType === 'alpine' ? 'Alpine/OpenRC' : 'Systemd'})..."
-
-`;
-
-      if (osType === 'alpine') realBashScript += `rc-service cf-probe stop 2>/dev/null\n`;
-      else realBashScript += `systemctl stop cf-probe.service 2>/dev/null\n`;
-
-      realBashScript += `pkill -f cf-probe.sh 2>/dev/null
-
-cat << EOF > /usr/local/bin/cf-probe.sh
-#!${sh_bin}
-SERVER_ID="\$SERVER_ID"
-SECRET="\$SECRET"
-WORKER_URL="\$WORKER_URL"
-
-get_net_bytes() { awk 'NR>2 {rx+=\\$2; tx+=\\$10} END {printf "%.0f %.0f", rx, tx}' /proc/net/dev; }
-get_cpu_stat() { awk '/^cpu / {print \\$2+\\$3+\\$4+\\$5+\\$6+\\$7+\\$8+\\$9, \\$5+\\$6}' /proc/stat; }
-get_http_ping() { rtt=\\$(curl -o /dev/null -s -m 2 -w "%{time_total}" "http://\\$1" 2>/dev/null | awk '{printf "%.0f", \\$1*1000}'); echo "\\\${rtt:-0}"; }
-
-NET_STAT=\\$(get_net_bytes)
-RX_PREV=\\$(echo \\$NET_STAT | awk '{print \\$1}')
-TX_PREV=\\$(echo \\$NET_STAT | awk '{print \\$2}')
-if [ -z "\\$RX_PREV" ]; then RX_PREV=0; fi
-if [ -z "\\$TX_PREV" ]; then TX_PREV=0; fi
-
-CPU_STAT=\\$(get_cpu_stat)
-PREV_CPU_TOTAL=\\$(echo \\$CPU_STAT | awk '{print \\$1}')
-PREV_CPU_IDLE=\\$(echo \\$CPU_STAT | awk '{print \\$2}')
-
-LOOP_COUNT=0
-IPV4="0"; IPV6="0"
-PING_CT="0"; PING_CU="0"; PING_CM="0"; PING_BD="0"
-LAST_PING_TS=0
-LAST_IP_TS=0
-
-REPORT_INTERVAL="${cfg.reportInterval}"
-PING_NODE_CT="${cfg.pingCt}"
-PING_NODE_CU="${cfg.pingCu}"
-PING_NODE_CM="${cfg.pingCm}"
-
-while true; do
-  NOW_TS=\\$(date +%s)
-  if [ "\\$LAST_IP_TS" -eq 0 ] || [ \\$((NOW_TS - LAST_IP_TS)) -ge 300 ]; then
-    curl -s -4 -m 3 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q "ip=" && IPV4="1" || IPV4="0"
-    curl -s -6 -m 3 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | grep -q "ip=" && IPV6="1" || IPV6="0"
-    LAST_IP_TS=\\$NOW_TS
-  fi
-  
-  if [ "\\$LAST_PING_TS" -eq 0 ] || [ \\$((NOW_TS - LAST_PING_TS)) -ge 30 ]; then
-    idx=\\$(( (NOW_TS / 30) % 3 ))
-    case \\$idx in
-      0) D_CT="bj-ct-dualstack.ip.zstaticcdn.com"; D_CU="bj-cu-dualstack.ip.zstaticcdn.com"; D_CM="bj-cm-dualstack.ip.zstaticcdn.com" ;;
-      1) D_CT="sh-ct-dualstack.ip.zstaticcdn.com"; D_CU="sh-cu-dualstack.ip.zstaticcdn.com"; D_CM="sh-cm-dualstack.ip.zstaticcdn.com" ;;
-      2) D_CT="gd-ct-dualstack.ip.zstaticcdn.com"; D_CU="gd-cu-dualstack.ip.zstaticcdn.com"; D_CM="gd-cm-dualstack.ip.zstaticcdn.com" ;;
-    esac
-    
-    CT_NODE="\\$PING_NODE_CT"
-    CU_NODE="\\$PING_NODE_CU"
-    CM_NODE="\\$PING_NODE_CM"
-    
-    [ "\\$CT_NODE" = "default" ] && CT_NODE="\\$D_CT"
-    [ "\\$CU_NODE" = "default" ] && CU_NODE="\\$D_CU"
-    [ "\\$CM_NODE" = "default" ] && CM_NODE="\\$D_CM"
-
-    PING_CT=\\$(get_http_ping "\\$CT_NODE")
-    PING_CU=\\$(get_http_ping "\\$CU_NODE")
-    PING_CM=\\$(get_http_ping "\\$CM_NODE")
-    PING_BD=\\$(get_http_ping "lf3-ips.zstaticcdn.com")
-    LAST_PING_TS=\\$NOW_TS
-  fi
-  
-  LOOP_COUNT=\\$((LOOP_COUNT + 1))
-
-  OS=\\$(awk -F= '/^PRETTY_NAME/{print \\$2}' /etc/os-release 2>/dev/null | tr -d '"')
-  if [ -z "\\$OS" ]; then OS=\\$(uname -srm); fi
-  ARCH=\\$(uname -m)
-  BOOT_TIME=\\$(uptime -s 2>/dev/null || stat -c %y / 2>/dev/null | cut -d'.' -f1 || echo "Unknown")
-  
-  CORE_COUNT=\\$(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo 2>/dev/null || echo 1)
-  CPU_INFO=\\$(grep -m 1 'model name' /proc/cpuinfo | awk -F: '{print \\$2}' | xargs | tr -d '"')
-  if [ -z "\\$CPU_INFO" ]; then CPU_INFO=\\$(uname -p 2>/dev/null || echo "Unknown CPU"); fi
-  CPU_INFO="\\\${CPU_INFO} (\\\${CORE_COUNT} Cores)"
-  
-  VIRT=""
-  if command -v systemd-detect-virt >/dev/null 2>&1; then VIRT=\\$(systemd-detect-virt 2>/dev/null); fi
-  if [ -z "\\$VIRT" ] || [ "\\$VIRT" = "none" ]; then
-    if grep -q "lxc" /proc/1/environ 2>/dev/null; then VIRT="lxc"
-    elif grep -q "docker" /proc/1/environ 2>/dev/null; then VIRT="docker"
-    elif [ -f /proc/user_beancounters ]; then VIRT="openvz"
-    elif grep -qi "kvm" /proc/cpuinfo 2>/dev/null; then VIRT="kvm"
-    elif grep -qi "qemu" /proc/cpuinfo 2>/dev/null; then VIRT="qemu"
-    elif [ -f /sys/class/dmi/id/product_name ]; then VIRT=\\$(cat /sys/class/dmi/id/product_name | head -n1 | cut -d' ' -f1)
-    else VIRT="Unknown"
-    fi
-  fi
-  VIRT=\\$(echo "\\$VIRT" | tr '[:lower:]' '[:upper:]')
-
-  CPU_STAT=\\$(get_cpu_stat)
-  CPU_TOTAL=\\$(echo \\$CPU_STAT | awk '{print \\$1}')
-  CPU_IDLE=\\$(echo \\$CPU_STAT | awk '{print \\$2}')
-  DIFF_TOTAL=\\$((CPU_TOTAL - PREV_CPU_TOTAL))
-  DIFF_IDLE=\\$((CPU_IDLE - PREV_CPU_IDLE))
-  
-  CPU=\\$(awk -v t=\\$DIFF_TOTAL -v i=\\$DIFF_IDLE 'BEGIN {if (t<=0) print 0; else {pct=(1 - i/t)*100; if(pct<0) print 0; else if(pct>100) print 100; else printf "%.2f", pct}}')
-  PREV_CPU_TOTAL=\\$CPU_TOTAL; PREV_CPU_IDLE=\\$CPU_IDLE
-  
-  MEM_INFO=\\$(free -m 2>/dev/null)
-  RAM_TOTAL=\\$(echo "\\$MEM_INFO" | awk '/Mem:/ {print \\$2}')
-  RAM_USED=\\$(echo "\\$MEM_INFO" | awk '/Mem:/ {print \\$3}')
-  RAM=\\$(awk "BEGIN {if(\\$RAM_TOTAL>0) printf \\"%.2f\\", \\$RAM_USED/\\$RAM_TOTAL * 100.0; else print 0}")
-  
-  SWAP_TOTAL=\\$(echo "\\$MEM_INFO" | awk '/Swap:/ {print \\$2}')
-  SWAP_USED=\\$(echo "\\$MEM_INFO" | awk '/Swap:/ {print \\$3}')
-  if [ -z "\\$SWAP_TOTAL" ]; then SWAP_TOTAL=0; fi
-  if [ -z "\\$SWAP_USED" ]; then SWAP_USED=0; fi
-
-  DISK_INFO=\\$(df -m / 2>/dev/null | tail -n1 | awk '{print \\$2, \\$3, \\$5}')
-  DISK_TOTAL=\\$(echo "\\$DISK_INFO" | awk '{print \\$1}')
-  DISK_USED=\\$(echo "\\$DISK_INFO" | awk '{print \\$2}')
-  DISK=\\$(echo "\\$DISK_INFO" | awk '{print \\$3}' | tr -d '%')
-
-  LOAD=\\$(cat /proc/loadavg | awk '{print \\$1, \\$2, \\$3}')
-  UPTIME=\\$(awk '{d=int(\\$1/86400); h=int((\\$1%86400)/3600); m=int((\\$1%3600)/60); if(d>0) printf "%d days, %02d:%02d\\n", d, h, m; else printf "%02d:%02d\\n", h, m}' /proc/uptime 2>/dev/null || uptime -p 2>/dev/null | sed 's/up //')
-  
-  PROCESSES=\\$(ps -e 2>/dev/null | grep -v "PID" | wc -l)
-  
-  if command -v ss >/dev/null 2>&1; then
-    TCP_CONN=\\$(ss -ant 2>/dev/null | grep -v "State" | wc -l)
-    UDP_CONN=\\$(ss -anu 2>/dev/null | grep -v "State" | wc -l)
-  else
-    TCP_CONN=\\$(netstat -ant 2>/dev/null | grep -c "^tcp")
-    UDP_CONN=\\$(netstat -anu 2>/dev/null | grep -c "^udp")
-  fi
-  if [ -z "\\$TCP_CONN" ]; then TCP_CONN=0; fi
-  if [ -z "\\$UDP_CONN" ]; then UDP_CONN=0; fi
-  
-  NET_STAT=\\$(get_net_bytes)
-  RX_NOW=\\$(echo \\$NET_STAT | awk '{print \\$1}')
-  TX_NOW=\\$(echo \\$NET_STAT | awk '{print \\$2}')
-  if [ -z "\\$RX_NOW" ]; then RX_NOW=0; fi
-  if [ -z "\\$TX_NOW" ]; then TX_NOW=0; fi
-
-  RX_SPEED=\\$(((RX_NOW - RX_PREV) / 5))
-  TX_SPEED=\\$(((TX_NOW - TX_PREV) / 5))
-  RX_PREV=\\$RX_NOW; TX_PREV=\\$TX_NOW
-  
-  PAYLOAD="{\\"id\\": \\"\\$SERVER_ID\\", \\"secret\\": \\"\\$SECRET\\", \\"metrics\\": { \\"cpu\\": \\"\\$CPU\\", \\"ram\\": \\"\\$RAM\\", \\"ram_total\\": \\"\\$RAM_TOTAL\\", \\"ram_used\\": \\"\\$RAM_USED\\", \\"swap_total\\": \\"\\$SWAP_TOTAL\\", \\"swap_used\\": \\"\\$SWAP_USED\\", \\"disk\\": \\"\\$DISK\\", \\"disk_total\\": \\"\\$DISK_TOTAL\\", \\"disk_used\\": \\"\\$DISK_USED\\", \\"load\\": \\"\\$LOAD\\", \\"uptime\\": \\"\\$UPTIME\\", \\"boot_time\\": \\"\\$BOOT_TIME\\", \\"net_rx\\": \\"\\$RX_NOW\\", \\"net_tx\\": \\"\\$TX_NOW\\", \\"net_in_speed\\": \\"\\$RX_SPEED\\", \\"net_out_speed\\": \\"\\$TX_SPEED\\", \\"os\\": \\"\\$OS\\", \\"arch\\": \\"\\$ARCH\\", \\"cpu_info\\": \\"\\$CPU_INFO\\", \\"processes\\": \\"\\$PROCESSES\\", \\"tcp_conn\\": \\"\\$TCP_CONN\\", \\"udp_conn\\": \\"\\$UDP_CONN\\", \\"ip_v4\\": \\"\\$IPV4\\", \\"ip_v6\\": \\"\\$IPV6\\", \\"ping_ct\\": \\"\\$PING_CT\\", \\"ping_cu\\": \\"\\$PING_CU\\", \\"ping_cm\\": \\"\\$PING_CM\\", \\"ping_bd\\": \\"\\$PING_BD\\", \\"virt\\": \\"\\$VIRT\\" }}"
-  
-  RES=\\$(curl -s -X POST -H "Content-Type: application/json" -d "\\$PAYLOAD" "\\$WORKER_URL" 2>/dev/null)
-  if echo "\\$RES" | grep -q "INTERVAL="; then
-    NEW_INV=\\$(echo "\\$RES" | awk -F'INTERVAL=' '{print \\$2}' | awk -F'|' '{print \\$1}')
-    if [ -n "\\$NEW_INV" ] && [ "\\$NEW_INV" -eq "\\$NEW_INV" ] 2>/dev/null; then REPORT_INTERVAL=\\$NEW_INV; fi
-    
-    NEW_CT=\\$(echo "\\$RES" | awk -F'CT=' '{print \\$2}' | awk -F'|' '{print \\$1}')
-    [ -n "\\$NEW_CT" ] && PING_NODE_CT="\\$NEW_CT"
-    
-    NEW_CU=\\$(echo "\\$RES" | awk -F'CU=' '{print \\$2}' | awk -F'|' '{print \\$1}')
-    [ -n "\\$NEW_CU" ] && PING_NODE_CU="\\$NEW_CU"
-    
-    NEW_CM=\\$(echo "\\$RES" | awk -F'CM=' '{print \\$2}' | awk -F'|' '{print \\$1}')
-    [ -n "\\$NEW_CM" ] && PING_NODE_CM="\\$NEW_CM"
-  fi
-  SLEEP_FOR=\\$REPORT_INTERVAL
-  if [ -n "\\$BASH_VERSION" ]; then
-    JITTER=\\$((SLEEP_FOR / 10))
-    if [ "\\$JITTER" -gt 0 ]; then SLEEP_FOR=\\$((SLEEP_FOR - JITTER + (RANDOM % (2 * JITTER + 1)))); fi
-  fi
-  sleep \\$SLEEP_FOR
-done
-EOF
-
-chmod +x /usr/local/bin/cf-probe.sh
-
-`;
-
-      if (osType === 'alpine') {
-        realBashScript += `cat << EOF > /etc/init.d/cf-probe
-#!/sbin/openrc-run
-name="cf-probe"
-command="/usr/local/bin/cf-probe.sh"
-command_background="yes"
-pidfile="/run/cf-probe.pid"
-EOF
-
-chmod +x /etc/init.d/cf-probe
-rc-update add cf-probe default
-rc-service cf-probe restart
-echo "✅ Alpine 探针安装成功！"
-`;
-      } else {
-        realBashScript += `cat << EOF > /etc/systemd/system/cf-probe.service
-[Unit]
-Description=Cloudflare Worker Probe Agent
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/cf-probe.sh
-Restart=always
-User=root
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable cf-probe.service
-systemctl restart cf-probe.service
-echo "✅ Linux 探针安装成功！"
-`;
-      }
-
-      realBashScript += `
-# ===== optional web terminal agent (Linux only) =====
-TERM_TOKEN="\$3"
-if [ -n "\$TERM_TOKEN" ]; then
-  echo "安装网页终端组件 (Linux)..."
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "⚠️ 未安装 python3，跳过网页终端（指标探针不受影响）"
-  else
-    PY_OK=\$(python3 -c 'import sys; print(1 if sys.version_info >= (3,9) else 0)' 2>/dev/null)
-    if [ "\$PY_OK" != "1" ]; then
-      echo "⚠️ Python 版本低于 3.9，跳过网页终端"
-    else
-      install -d -m 700 /opt/cfmon-term /etc/cfmon-term
-      if python3 -m venv /opt/cfmon-term/venv >/dev/null 2>&1; then
-        if curl -fsSL "${host}/dl/cfmon-term.tar.gz" -o /tmp/cfmon-term.tar.gz && \
-           tar -xzf /tmp/cfmon-term.tar.gz -C /opt/cfmon-term && \
-           /opt/cfmon-term/venv/bin/pip install --no-index --find-links /opt/cfmon-term/packaging/wheels websockets==12.0 >/dev/null 2>&1; then
-          cat > /etc/cfmon-term/config.json <<EOF
-{"worker_url":"${host}","node_id":"\$SERVER_ID","token":"\$TERM_TOKEN"}
-EOF
-          chmod 600 /etc/cfmon-term/config.json
-          if command -v systemctl >/dev/null 2>&1; then
-            install -m 644 /opt/cfmon-term/packaging/cfmon-term.service /etc/systemd/system/
-            systemctl daemon-reload
-            systemctl enable cfmon-term >/dev/null 2>&1
-            systemctl restart cfmon-term
-          else
-            install -m 755 /opt/cfmon-term/packaging/cfmon-term.openrc /etc/init.d/cfmon-term
-            rc-update add cfmon-term default >/dev/null 2>&1
-            rc-service cfmon-term restart
-          fi
-          if { command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet cfmon-term; } ||
-             { ! command -v systemctl >/dev/null 2>&1 && rc-service cfmon-term status >/dev/null 2>&1; }; then
-            echo "✅ 网页终端组件已启动（连接状态请在面板确认）"
-          else
-            echo "⚠️ 网页终端服务未正常启动，请检查 cfmon-term 服务日志"
-          fi
-        else
-          echo "⚠️ 终端组件下载/依赖安装失败，跳过网页终端"
-        fi
-      else
-        echo "⚠️ venv 创建失败，请安装 python3-venv / py3-pip 后重跑安装命令"
-      fi
-    fi
-  fi
-fi
-`;
-
-      const b64BashScript = encodeBase64(realBashScript);
-      const bashWrapper = `#!/bin/sh
-echo ">> Downloading Secure Payload from CF-Monitor..."
-echo "${b64BashScript}" | base64 -d > /tmp/cf_install.sh
-sh /tmp/cf_install.sh "$1" "$2" "$3"
-rm -f /tmp/cf_install.sh
-`;
-      return new Response(bashWrapper, { headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
-    }
-
-    // ==========================================
     // API 接收数据 (/update)
     // ==========================================
     if (request.method === 'POST' && url.pathname === '/update') {
@@ -2114,7 +1878,7 @@ rm -f /tmp/cf_install.sh
         const data = await request.json();
         const { id, secret, metrics } = data;
 
-        if (secret !== env.API_SECRET) return new Response('Unauthorized', { status: 401 });
+        if (!env.API_SECRET || secret !== env.API_SECRET) return new Response('Unauthorized', { status: 401 });
 
         let countryCode = request.cf && request.cf.country ? request.cf.country : 'XX';
 
@@ -2147,40 +1911,17 @@ rm -f /tmp/cf_install.sh
             currentCycleStr = `${y}-${m}-${actualResetDayThisMonth}`;
         }
         
-        let monthly_rx = parseFloat(serverExists.monthly_rx || '0');
-        let monthly_tx = parseFloat(serverExists.monthly_tx || '0');
-        let last_rx = parseFloat(serverExists.last_rx || '0');
-        let last_tx = parseFloat(serverExists.last_tx || '0');
-        let reset_month = serverExists.reset_month || currentCycleStr;
-
-        if (sys.auto_reset_traffic === 'true' && currentCycleStr !== reset_month) {
-            monthly_rx = 0; monthly_tx = 0; reset_month = currentCycleStr;
-        }
-
-        const current_rx = parseFloat(metrics.net_rx || '0');
-        const current_tx = parseFloat(metrics.net_tx || '0');
-
-        // 频率是动态的，不能再相信 Agent 的“除以 5 秒”。用累计流量与真实 Δt 在服务端重算，
-        // 这样 5s/10s/30s 三档下网速都正确，旧 Agent 也不需要先升级。
+        const traffic = trafficUpdate(serverExists, metrics, data, currentCycleStr, sys.auto_reset_traffic === 'true');
+        const freq = intervalForUpdate(sys);
+        const updateResponse = () => new Response(
+          `INTERVAL=${freq.interval}|CT=${sys.ping_node_ct || 'default'}|CU=${sys.ping_node_cu || 'default'}|CM=${sys.ping_node_cm || 'default'}|TIER=${freq.tier}`,
+          { status: 200 }
+        );
+        if (traffic.duplicate) return updateResponse();
         const nowMs = Date.now();
-        const prevTs = Number(serverExists.last_updated) || 0;
-        const prevRx = parseFloat(serverExists.net_rx || '0');
-        const prevTx = parseFloat(serverExists.net_tx || '0');
-        const dt = (nowMs - prevTs) / 1000;
-        let inSpeed = metrics.net_in_speed || '0';
-        let outSpeed = metrics.net_out_speed || '0';
-        if (dt > 0.5 && dt < 3600 && current_rx >= prevRx && current_tx >= prevTx) {
-          inSpeed = String(Math.max(0, (current_rx - prevRx) / dt));
-          outSpeed = String(Math.max(0, (current_tx - prevTx) / dt));
-        }
-
-        if (current_rx >= last_rx) monthly_rx += (current_rx - last_rx);
-        else monthly_rx += current_rx;
-
-        if (current_tx >= last_tx) monthly_tx += (current_tx - last_tx);
-        else monthly_tx += current_tx;
-
-        last_rx = current_rx; last_tx = current_tx;
+        const dt = (nowMs - (Number(serverExists.last_updated) || 0)) / 1000;
+        const inSpeed = String(dt > 0.5 && dt < 3600 ? traffic.deltaRx / dt : 0);
+        const outSpeed = String(dt > 0.5 && dt < 3600 ? traffic.deltaTx / dt : 0);
 
         let history = {};
         try { history = JSON.parse(serverExists.history || '{}'); } catch(e) {}
@@ -2220,19 +1961,27 @@ rm -f /tmp/cf_install.sh
         }
 
         const historyStr = JSON.stringify(history);
+        // 已认证上报决定实际环境；未识别的旧探针保留原类型，编辑资料不会覆盖它。
+        const reportedOs = String(metrics.os || '');
+        const detectedOs = metrics.metrics_scope === 'container' || metrics.agent_os === 'container' ? 'container'
+          : metrics.agent_os === 'windows' || /windows/i.test(reportedOs) ? 'windows'
+          : /alpine/i.test(reportedOs) ? 'alpine'
+          : ['linux', 'debian', 'alpine'].includes(metrics.agent_os) || /linux|debian|ubuntu|centos|rocky|fedora|almalinux/i.test(reportedOs) ? 'linux'
+          : serverExists.agent_os || 'auto';
 
-        await env.DB.prepare(`
+        const saved = await env.DB.prepare(`
           UPDATE servers 
           SET cpu = ?, ram = ?, disk = ?, load_avg = ?, uptime = ?, last_updated = ?,
               ram_total = ?, net_rx = ?, net_tx = ?, net_in_speed = ?, net_out_speed = ?,
               os = ?, cpu_info = ?, arch = ?, boot_time = ?, ram_used = ?, swap_total = ?, 
               swap_used = ?, disk_total = ?, disk_used = ?, processes = ?, tcp_conn = ?, udp_conn = ?, 
               country = ?, ip_v4 = ?, ip_v6 = ?, ping_ct = ?, ping_cu = ?, ping_cm = ?, ping_bd = ?,
-              monthly_rx = ?, monthly_tx = ?, last_rx = ?, last_tx = ?, reset_month = ?, history = ?, virt = ?
-          WHERE id = ?
+              monthly_rx = ?, monthly_tx = ?, last_rx = ?, last_tx = ?, reset_month = ?, history = ?, virt = ?,
+              traffic_state = ?, agent_os = ?, traffic_revision = COALESCE(traffic_revision, 0) + 1
+          WHERE id = ? AND COALESCE(traffic_revision, 0) = ?
         `).bind(
           metrics.cpu, metrics.ram, metrics.disk, metrics.load, metrics.uptime, Date.now(),
-          metrics.ram_total || '0', metrics.net_rx || '0', metrics.net_tx || '0', 
+          metrics.ram_total || '0', String(traffic.rx), String(traffic.tx),
           inSpeed, outSpeed, 
           metrics.os || '', metrics.cpu_info || '', metrics.arch || '', metrics.boot_time || '',
           metrics.ram_used || '0', metrics.swap_total || '0', metrics.swap_used || '0',
@@ -2240,17 +1989,20 @@ rm -f /tmp/cf_install.sh
           metrics.tcp_conn || '0', metrics.udp_conn || '0', countryCode, 
           metrics.ip_v4 || '0', metrics.ip_v6 || '0', 
           metrics.ping_ct || '0', metrics.ping_cu || '0', metrics.ping_cm || '0', metrics.ping_bd || '0', 
-          monthly_rx.toString(), monthly_tx.toString(), last_rx.toString(), last_tx.toString(), reset_month, historyStr, metrics.virt || '',
-          id
+          String(traffic.monthlyRx), String(traffic.monthlyTx), String(traffic.lastRx), String(traffic.lastTx), traffic.resetMonth, historyStr, metrics.virt || '',
+          traffic.state, detectedOs, id, Number(serverExists.traffic_revision) || 0
         ).run();
+
+        // D1 单条条件更新是原子的；冲突后重读，不能覆盖另一个请求已经累加的流量。
+        if (saved.meta?.changes !== 1) {
+          if (updateAttempt >= 3) return new Response('并发上报冲突，请稍后重试', { status: 503, headers: { 'Retry-After': '2' } });
+          const retryRequest = new Request(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(data) });
+          return handleRequest(retryRequest, env, ctx, updateAttempt + 1);
+        }
 
         ctx.waitUntil(checkOfflineNodes());
 
-        const freq = intervalForUpdate(sys);
-        return new Response(
-          `INTERVAL=${freq.interval}|CT=${sys.ping_node_ct || 'default'}|CU=${sys.ping_node_cu || 'default'}|CM=${sys.ping_node_cm || 'default'}|TIER=${freq.tier}`,
-          { status: 200 }
-        );
+        return updateResponse();
       } catch (e) {
         return new Response('Error', { status: 400 });
       }
@@ -2344,7 +2096,7 @@ rm -f /tmp/cf_install.sh
     }
 
     if (request.method === 'GET' && url.pathname === '/') {
-      if (sys.is_public !== 'true' && !checkAuth(request)) return authResponse(sys.site_title);
+      if (sys.is_public !== 'true' && !(await checkAuth())) return authResponse(sys.site_title);
 
       const clientIP = request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || 'unknown';
       const isAjax = url.searchParams.get('ajax') === '1';
@@ -3274,9 +3026,8 @@ export default {
       return await handleRequest(request, env, ctx);
     } catch (e) {
       // 把未捕获异常变成可读的 500 + Cloudflare 日志，避免只看到 1101。
-      const detail = String((e && e.message) || e || 'unknown').slice(0, 200);
-      console.error('Unhandled worker error:', e && (e.stack || e));
-      return new Response('Worker Error: ' + detail, {
+      console.error('Worker 请求处理异常，请检查绑定和对应路由');
+      return new Response('服务暂时不可用，请检查后台日志和绑定配置', {
         status: 500,
         headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'Cache-Control': 'no-store' },
       });

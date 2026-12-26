@@ -33,7 +33,7 @@ function harness(fetchImpl = async () => ({ ok: true, status: 200, json: async (
       close() { this.readyState = 3; if (this.onclose) this.onclose(); }
     },
   });
-  const exports = 'globalThis.api = { handleControl, handleFrame, attachSocket, assignSession, sendBinary, doSend, reattach, startSession, sendMultiline, outputSnapshot, copyOutput, showOutput,'
+  const exports = 'globalThis.api = { handleControl, handleFrame, attachSocket, assignSession, sendBinary, doSend, reattach, startSession, sendMultiline, outputSnapshot, copyOutput, showOutput, copyTerminalSelection, copyLink, requestSession,'
     + 'setup: function(t) { term = t; }, stop: function() { intentionalClose = true; },'
     + 'state: function() { return { sessionId, lastAck, terminalReady, connecting, intentionalClose, reconnectTimer, reconnectCountdownTimer, reconnectReason }; } };';
   vm.runInContext(TERMINAL_CLIENT_JS.replace("  if (document.readyState === 'loading')", exports + "\n  if (document.readyState === 'loading')"), context);
@@ -271,4 +271,43 @@ test('批量命令遇到连接切换立即停止，将剩余命令保留在输�
   h.fire(80);
   assert.equal(h.element('cmd').value, 'echo two');
   assert.equal(next.sent.filter((x) => typeof x !== 'string').length, 0);
+});
+
+
+test('终端空选区不复制，选区原文直接写入剪贴板且失败不改变选区', async () => {
+  const h = harness(), copied = [];
+  let selection = '';
+  h.term.getSelection = () => selection;
+  h.context.navigator.clipboard = { writeText(text) { copied.push(text); return Promise.resolve(); } };
+  h.api.copyTerminalSelection();
+  assert.deepEqual(copied, []);
+  selection = '中文输出 https://sub.example/?token=AbC%2F%3D';
+  h.api.copyTerminalSelection();
+  assert.deepEqual(copied, [selection]);
+  h.context.navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+  h.api.copyTerminalSelection();
+  await new Promise(setImmediate);
+  assert.match(h.element('toast').textContent, /Ctrl\+Shift\+C/);
+  assert.equal(h.term.getSelection(), selection);
+});
+
+test('点击复制完整订阅链接同步调用剪贴板，拒绝时保留完整可选原文', async () => {
+  const h = harness(); const seen = [];
+  h.context.navigator.clipboard = { writeText(text) { seen.push(text); return Promise.resolve(); } };
+  const url = 'https://sub.example/?token=AbC%3D';
+  const result = h.api.copyLink(url);
+  assert.deepEqual(seen, [url]);
+  assert.equal(await result, true);
+  h.context.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+  assert.equal(await h.api.copyLink(url), false);
+  assert.equal(h.element('output-text').value, url);
+  assert.equal(h.element('output-text').selectionEnd, url.length);
+});
+
+test('会话接口普通文本401明确提示重新登录，不落入网络失败或自动重试', async () => {
+  const h = harness(async () => ({ ok: false, status: 401, json: async () => { throw new Error('not json'); } }));
+  h.api.startSession(); await settle();
+  assert.match(h.element('banner-text').textContent, /登录已失效/);
+  assert.equal(h.api.state().reconnectTimer, null);
+  assert.match(h.element('login-again').href, /^\/login\?next=/);
 });
