@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../src/binary-install.js', import.meta.url), 'utf8').replaceAll('export ', '');
-const releases = 'https://github.com/gaathub/cf_server-monitor-pro/releases';
+const env = { AGENT_RELEASE_REPO: 'example/monitor' };
+const releases = 'https://github.com/example/monitor/releases';
 const version = 'a'.repeat(40);
 const script = '#!/bin/sh\nprintf "配套安装脚本\\n"\n';
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -22,7 +23,7 @@ function manifest(commit = version) {
 
 function harness(fetcher = async () => Response.json(manifest())) {
   const context = vm.createContext({ URL, crypto, TextEncoder, Uint8Array, btoa, Blob, CompressionStream, Response, AbortSignal, fetch: fetcher });
-  vm.runInContext(source + '\nglobalThis.api = { latestRelease, releaseInstaller, installCommand };', context);
+  vm.runInContext(source + '\nglobalThis.api = { releaseRepo, latestRelease, releaseInstaller, installCommand };', context);
   return context.api;
 }
 
@@ -34,12 +35,25 @@ test('始终读取最新正式 Release，不依赖后台固定版本；一次安
     assert.equal(options.cache, 'no-store');
     return url.endsWith('manifest.json') ? Response.json(current) : new Response(script);
   });
-  const selected = await api.latestRelease();
+  const selected = await api.latestRelease(env);
   current = manifest('c'.repeat(40));
   assert.equal(await api.releaseInstaller(selected), script);
   assert.equal(urls[0], releases + '/latest/download/manifest.json');
   assert.equal(urls[1], manifest().base_url + '/install.sh');
-  assert.equal((await api.latestRelease()).version, current.version);
+  assert.equal((await api.latestRelease(env)).version, current.version);
+});
+
+test('下载源由 AGENT_RELEASE_REPO 配置决定，未配置或格式无效时拒绝', async () => {
+  const { releaseRepo, latestRelease } = harness();
+  assert.equal(releaseRepo(env), releases);
+  assert.equal(releaseRepo({ AGENT_RELEASE_REPO: ' some-one/my.monitor_2 ' }),
+    'https://github.com/some-one/my.monitor_2/releases');
+  for (const bad of [undefined, {}, { AGENT_RELEASE_REPO: '' }, { AGENT_RELEASE_REPO: 'onlyowner' },
+    { AGENT_RELEASE_REPO: 'a/b/c' }, { AGENT_RELEASE_REPO: '../etc' }, { AGENT_RELEASE_REPO: 'a/..' },
+    { AGENT_RELEASE_REPO: 'https://github.com/a/b' }]) {
+    assert.throws(() => releaseRepo(bad), /AGENT_RELEASE_REPO/);
+    await assert.rejects(latestRelease(bad), /AGENT_RELEASE_REPO/);
+  }
 });
 
 test('旧格式、不可信下载地址、缺架构或缺配套脚本均拒绝安装', async () => {
@@ -47,14 +61,14 @@ test('旧格式、不可信下载地址、缺架构或缺配套脚本均拒绝�
     m => m.base_url += '/other', m => m.files.arm64.sha256 = 'bad', m => delete m.files.amd64,
     m => delete m.installer, m => m.installer.name = '../other.sh']) {
     const m = manifest(); change(m);
-    await assert.rejects(harness(async () => Response.json(m)).latestRelease());
+    await assert.rejects(harness(async () => Response.json(m)).latestRelease(env));
   }
 });
 
 test('下载失败、异常JSON、超大文件和脚本摘要错误均停止', async () => {
-  await assert.rejects(harness(async () => new Response('', { status: 404 })).latestRelease(), /404/);
-  await assert.rejects(harness(async () => new Response('bad-json')).latestRelease());
-  await assert.rejects(harness(async () => new Response('x'.repeat(32769))).latestRelease(), /大小/);
+  await assert.rejects(harness(async () => new Response('', { status: 404 })).latestRelease(env), /404/);
+  await assert.rejects(harness(async () => new Response('bad-json')).latestRelease(env));
+  await assert.rejects(harness(async () => new Response('x'.repeat(32769))).latestRelease(env), /大小/);
   await assert.rejects(harness(async () => new Response(script + 'changed')).releaseInstaller(manifest()), /摘要/);
 });
 

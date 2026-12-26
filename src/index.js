@@ -84,7 +84,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     // 公共安装文件不依赖后台页面、节点配置或数据库认证初始化。
     if (request.method === 'GET' && url.pathname === '/install.sh') {
       try {
-        const manifest = await latestRelease();
+        const manifest = await latestRelease(env);
         const script = await releaseInstaller(manifest);
         return new Response(script, { headers: {
           'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store',
@@ -273,7 +273,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         }
         const node = await env.DB.prepare('SELECT id FROM servers WHERE id = ?').bind(data.id).first();
         if (!node) return new Response('Node not found', { status: 404 });
-        const manifest = await latestRelease();
+        const manifest = await latestRelease(env);
         const script = await releaseInstaller(manifest);
         return Response.json({ version: manifest.version, installer: script, sha256: manifest.installer.sha256 }, {
           headers: { 'Cache-Control': 'no-store' },
