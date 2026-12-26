@@ -230,4 +230,4 @@ jobs:
         shell: bash
         run: |
           set -eu
-          pnpm exec wrangler deploy --keep-vars --message "安装与升级自动读取最新正式 Release；本次构建 $AGENT_VERSION"
+          pnpm exec wrangler deploy --keep-vars --var "AGENT_RELEASE_REPO:${{ github.repository }}" --message "安装与升级自动读取最新正式 Release；本次构建 $AGENT_VERSION"
