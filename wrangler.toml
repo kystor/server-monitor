@@ -1,4 +1,4 @@
-name = "cf-server-monitor-pro1"
+name = "star-cfmonitor"
 main = "src/index.js"
 compatibility_date = "2026-06-05"
 keep_vars = true
@@ -12,7 +12,7 @@ database_id = "0f7da5da-e388-4a7d-ae17-008fff658cc9"
 # 通信密钥在控制台设置为 Secret。禁止使用空变量占位覆盖现有配置。
 # 后台 Basic 认证账号（可选，推荐在 CF 控制台的「变量和机密」里配置，不要写在这里）
 # ADMIN_USER = "admin"        # 不填默认 admin
-# ADMIN_PASS = ""             # 不填默认使用 API_SECRET
+# ADMIN_PASS = "admin"             # 不填默认使用 API_SECRET
 
 # Durable Objects（免费计划只支持 SQLite-backed，必须用 new_sqlite_classes）
 [[durable_objects.bindings]]
