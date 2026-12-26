@@ -3,6 +3,11 @@ main = "src/index.js"
 compatibility_date = "2026-06-05"
 keep_vars = true
 
+[vars]
+# Agent 安装/升级文件的下载仓库（账号/仓库）。Fork 部署时改成你自己的仓库，
+# 并先在该仓库发布正式 Release。
+AGENT_RELEASE_REPO = "kystor/server-monitor"
+
 # D1
 [[d1_databases]]
 binding = "DB"

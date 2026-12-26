@@ -51,7 +51,7 @@
 
 ### 4. 推送代码并检查自动验收
 
-将 `wrangler.toml` 中的 D1 ID 和所需源码提交并推送到 `main`。工作流 **二进制 Agent 构建、验收与发布** 会自动运行：
+将 `wrangler.toml` 中的 D1 ID、`AGENT_RELEASE_REPO`（改成你自己的账号/仓库）和所需源码提交并推送到 `main`。工作流 **二进制 Agent 构建、验收与发布** 会自动运行：
 
 1. 执行 Worker 语法检查、单元测试和 Wrangler dry-run 构建。
 2. 在 Linux amd64 与 arm64 原生 Runner 构建静态 Agent，并做竞态、PTY、协议和系统自检。
@@ -68,7 +68,7 @@
 
 > 首次从旧流程迁移时，必须完成配套 Release 发布和新版 Worker 部署，并从后台重新复制一次安装命令。新版命令不带版本号，执行时读取 Latest 正式 Release；本次安装随后锁定该 Release 的脚本和程序，避免安装途中发布新版本造成文件混用。安装日志中的“目标版本”仅用于追溯，不需要用户填写。之后仅发布新 Agent 时，已部署的新版 Worker 会读取新的 Latest，已运行节点仍需主动升级。
 
-> Fork 部署注意：当前 Agent 下载仓库在下载模块中明确指向 `gaathub/cf_server-monitor-pro`。若希望使用自己 Fork 发布的二进制，需同步修改 [src/binary-install.js](src/binary-install.js) 开头的 Release 仓库地址后再部署；只 Fork 或只发布自己仓库的 Release 不会自动切换下载源。
+> Fork 部署注意：Agent 下载源由配置变量 `AGENT_RELEASE_REPO`（账号/仓库）决定，不写死任何项目。Fork 后把 `wrangler.toml` 中该变量改成你自己的仓库，并先在该仓库按下面的流程发布正式 Release；通过 GitHub Actions 发布工作流部署时会自动注入当前仓库名，无需改这一行。未发布 Release 前，后台安装/升级命令会提示最新 Release 暂不可用。
 
 ### 5. 添加节点并安装或升级 Agent
 

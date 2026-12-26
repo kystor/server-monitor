@@ -1,4 +1,14 @@
-const releases = 'https://github.com/gaathub/cf_server-monitor-pro/releases';
+// Agent 下载源由部署配置决定，不写死任何项目：
+// AGENT_RELEASE_REPO 填发布 Release 的 GitHub 仓库（账号/仓库）。
+// Fork 后改 wrangler.toml 中的该变量；
+// GitHub Actions 发布工作流会自动注入当前仓库名。
+export function releaseRepo(env) {
+  const repo = String(env?.AGENT_RELEASE_REPO || '').trim();
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(repo) || repo.includes('..')) {
+    throw new Error('未配置有效的 AGENT_RELEASE_REPO（应为 GitHub 账号/仓库），无法确定 Agent 下载源');
+  }
+  return 'https://github.com/' + repo + '/releases';
+}
 const quote = value => "'" + String(value).replaceAll("'", "'\"'\"'") + "'";
 
 // 只读取项目正式 Release；一次安装锁定一份清单，避免发布切换时混用文件。
@@ -13,7 +23,8 @@ async function releaseText(url, limit) {
   return text;
 }
 
-export async function latestRelease() {
+export async function latestRelease(env) {
+  const releases = releaseRepo(env);
   const manifest = JSON.parse(await releaseText(releases + '/latest/download/manifest.json', 32768));
   if (manifest.format !== 1 || !/^[a-f0-9]{40}$/.test(manifest.version)
       || manifest.base_url !== releases + '/download/agent-' + manifest.version) {
