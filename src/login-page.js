@@ -7,9 +7,9 @@ export function loginPageHtml(next) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>登录 · CF Monitor</title><style>${UI_STYLES}
 body{margin:0;background:var(--ui-bg,#f3f5f8);color:var(--ui-text,#18293f);font-family:"Segoe UI","PingFang SC",sans-serif}
-main{max-width:440px;margin:8dvh auto;padding:24px}form{display:grid;gap:14px;padding:24px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#d8e0ea);border-radius:12px}
-h1{font-size:24px;margin:0}p{line-height:1.6}label{display:grid;gap:8px}input,button{font:inherit;font-size:16px;min-height:44px;padding:10px;border:1px solid #8998ad;border-radius:7px}button{background:#245ac2;color:#fff;cursor:pointer}
-#message{min-height:24px;margin:0;color:#9d2230}a{color:#245ac2}</style></head>
+main{max-width:420px;margin:10dvh auto;padding:24px}form{display:grid;gap:16px;padding:32px;background:var(--ui-surface,#fff);border:1px solid var(--ui-line,#e5eaf1);border-radius:18px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 24px 48px -20px rgba(15,23,42,.18)}
+h1{font-size:24px;margin:0}p{line-height:1.6}label{display:grid;gap:8px}input,button{font:inherit;font-size:16px;min-height:46px;padding:10px 14px;border:1px solid #d7e0ec;border-radius:10px}input:focus{border-color:#93b8f8;box-shadow:0 0 0 3px rgba(59,130,246,.16);outline:none}button{background:linear-gradient(180deg,#2f6df0,#2563eb);border:0;font-weight:600;box-shadow:0 8px 20px -8px rgba(37,99,235,.8);cursor:pointer;color:#fff;cursor:pointer}
+#message{min-height:24px;margin:0;color:#9d2230}a{color:#2563eb;text-decoration:none}a:hover{text-decoration:underline}</style></head>
 <body><main><form id="login"><h1>登录工作台</h1><p>使用你的管理账号登录。终端连接遇到登录失效时，可在这里重新验证身份。</p>
 <label>用户名<input id="username" name="username" autocomplete="username" required maxlength="80"></label>
 <label>密码<input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
