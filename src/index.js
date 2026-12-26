@@ -211,7 +211,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     });
 
     let sys = {
-      site_title: '⚡ Server Monitor Pro', admin_title: '⚙️ 探针管理后台', theme: 'theme1', 
+      site_title: 'Server Monitor Pro', admin_title: '探针管理后台', theme: 'theme1', 
       custom_bg: '', custom_css: '', custom_head: '', custom_script: '', 
       is_public: 'true', show_price: 'true', show_expire: 'true', show_bw: 'true', show_tf: 'true', show_admin_btn: 'true',
       admin_path: '/admin', asset_currency: '元', seed_nodes: '', tg_notify: 'false', tg_bot_token: '', tg_chat_id: '',
@@ -667,8 +667,8 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     const getFooterHtml = (sys) => `
       <div style="text-align: center; margin-top: 40px; padding-bottom: 20px; font-size: 13px; color: inherit; opacity: 0.8;">
         <div style="margin-bottom: 8px;">
-            <span style="margin-right: 15px;">👁️ 历史总访问：<b style="color: #3b82f6;">${sys.visits_total || 0}</b> 次</span>
-            <span>🔥 今日访问：<b style="color: #10b981;">${sys.visits_today || 0}</b> 次</span>
+            <span style="margin-right: 15px;">历史总访问：<b style="color: #2563eb;">${sys.visits_total || 0}</b> 次</span>
+            <span>今日访问：<b style="color: #16a34a;">${sys.visits_today || 0}</b> 次</span>
         </div>
         <!-- 暂时隐藏页脚署名与推广链接；需要恢复时移除本注释即可。
         Powered by <a href="https://github.com/a63414262/CF-Server-Monitor-Pro" target="_blank" style="color: #3b82f6; text-decoration: none; font-weight: 600;">CF-Server-Monitor-Pro (Gossip Edition)</a> | 
