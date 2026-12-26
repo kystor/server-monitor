@@ -1,0 +1,233 @@
+name: 二进制 Agent 构建、验收与发布
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - 'agent-go/**'
+      - 'src/**'
+      - 'test/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'wrangler*.toml'
+      - 'scripts/build-agent.mjs'
+      - '.github/workflows/agent-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agent-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.10.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check && pnpm test && pnpm build
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: agent-go/go.sum
+      - name: 真实 Linux PTY 与协议回归
+        working-directory: agent-go
+        run: go test -race -count=1 -timeout=120s ./...
+      - name: 编译不依赖 CGO 的固定版本程序
+        working-directory: agent-go
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p ../artifacts
+          go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_SHA}" -o ../artifacts/cfmonitor-linux-${GOARCH} .
+          go test -c -o ../artifacts/agent-test-${GOARCH}
+          if readelf -l ../artifacts/cfmonitor-linux-${GOARCH} | grep -q INTERP; then
+            echo "错误：程序包含动态加载器"
+            exit 1
+          fi
+      - name: 三种无语言运行环境的发行版自检
+        run: |
+          for image in debian:bookworm-slim ubuntu:24.04 alpine:3.22; do
+            docker run --rm -v "$PWD/artifacts:/work:ro" "$image" /work/cfmonitor-linux-${{ matrix.arch }} self-test
+            docker run --rm -v "$PWD/artifacts:/work:ro" "$image" /work/agent-test-${{ matrix.arch }} -test.v -test.timeout=120s
+          done
+      - name: 六种隔离系统首次安装、重复安装、双握手和失败回滚
+        timeout-minutes: 20
+        run: |
+          set -eu
+          arch=${{ matrix.arch }}
+          for distro in alpine debian ubuntu; do
+            image=cfmonitor-test-$distro
+            if [ "$distro" = alpine ]; then
+              docker build -f agent-go/test-platforms/openrc.Dockerfile -t "$image" .
+            else
+              if [ "$distro" = debian ]; then base=debian:bookworm-slim; else base=ubuntu:24.04; fi
+              docker build --build-arg IMAGE="$base" -f agent-go/test-platforms/systemd.Dockerfile -t "$image" .
+            fi
+            container=$(docker run -d --privileged --cgroupns=host --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD/artifacts:/work:ro" -v "$PWD/agent-go/install.sh:/test/install.sh:ro" "$image")
+            trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+            if [ "$distro" != alpine ]; then
+              for attempt in $(seq 1 30); do
+                state=$(docker exec "$container" systemctl is-system-running 2>/dev/null || true)
+                if [ "$state" = running ] || [ "$state" = degraded ]; then break; fi
+                sleep 1
+              done
+            fi
+            docker exec "$container" sh -c 'for runtime in python python3 pip node go; do if command -v "$runtime"; then echo "不符合无语言运行环境验收：$runtime"; exit 1; fi; done'
+            docker exec -e GITHUB_ACTIONS=true -e CFMON_INSTALL_INTEGRATION=1 -e CFMON_INSTALL_BINARY=/work/cfmonitor-linux-$arch -e CFMON_INSTALL_TEMPLATE=/test/install.sh "$container" /work/agent-test-$arch -test.run=TestInstallerLifecycle -test.v -test.timeout=480s
+            docker rm -f "$container" >/dev/null
+            trap - EXIT
+          done
+      - name: 无 systemd 业务容器安装、容器指标与故障恢复
+        timeout-minutes: 20
+        run: |
+          set -eu
+          arch=${{ matrix.arch }}
+          for base in debian:bookworm-slim ubuntu:24.04 alpine:3.22; do
+            docker build --build-arg IMAGE="$base" -f agent-go/test-platforms/container.Dockerfile -t cfmonitor-container-test .
+            container=$(docker run -d --memory=384m --cpus=0.5 --pids-limit=192 -v "$PWD/artifacts:/work:ro" -v "$PWD/agent-go/install.sh:/test/install.sh:ro" cfmonitor-container-test)
+            trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+            if [ "$base" = debian:bookworm-slim ]; then
+              # Debian 12 沙盒：移除传统标记，验证命名空间和挂载信息仍可自动识别。
+              docker exec "$container" sh -c 'rm -f /.dockerenv /run/.containerenv; test ! -e /run/systemd/container'
+            fi
+            docker exec -e GITHUB_ACTIONS=true -e CFMON_INSTALL_INTEGRATION=1 -e CFMON_INSTALL_CONTAINER=1 -e CFMON_INSTALL_BINARY=/work/cfmonitor-linux-$arch -e CFMON_INSTALL_TEMPLATE=/test/install.sh "$container" /work/agent-test-$arch -test.run=TestInstallerLifecycle -test.v -test.timeout=480s
+            docker rm -f "$container" >/dev/null
+            trap - EXIT
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+          path: artifacts/cfmonitor-linux-${{ matrix.arch }}
+          if-no-files-found: error
+  package:
+    needs: [linux, worker]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: artifacts
+      - name: 同一提交生成版本清单与 SHA256
+        env:
+          AGENT_VERSION: ${{ github.sha }}
+          AGENT_BASE_URL: https://github.com/${{ github.repository }}/releases/download/agent-${{ github.sha }}
+        run: node scripts/build-agent.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cfmonitor-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
+  publish-and-deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AGENT_VERSION: ${{ github.sha }}
+      AGENT_RELEASE_TAG: agent-${{ github.sha }}
+      AGENT_BASE_URL: https://github.com/${{ github.repository }}/releases/download/agent-${{ github.sha }}
+    steps:
+      - name: 确认正式发布分支和 Cloudflare 凭据
+        shell: bash
+        run: |
+          set -eu
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "错误：正式发布只能从 main 分支手动运行。" >&2
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "错误：请先在仓库 Actions Secrets 配置 CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID。" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.10.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: cfmonitor-${{ github.sha }}
+          path: artifacts
+      - name: 上传并验收配套文件后发布最新正式 Release
+        shell: bash
+        run: |
+          set -eu
+          # 旧 SHA 可能包含不同的工作流定义；仅发布当前 main，避免权限冲突和版本倒退。
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            echo "错误：main 已更新，请从最新 main 重新运行正式发布。" >&2
+            exit 1
+          fi
+          if ! gh release view "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$AGENT_RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target main --draft \
+              --title "CF Monitor Agent $AGENT_VERSION" \
+              --notes "通过双架构构建及 Debian/Ubuntu/Alpine 主机和容器验收。包含配套二进制、install.sh、manifest.json 和 SHA256SUMS。后台安装及菜单升级自动使用最新正式 Release；已运行节点不会自行升级。构建提交：$AGENT_VERSION。"
+          fi
+          if [ "$(gh release view "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true ]; then
+            gh release upload "$AGENT_RELEASE_TAG" \
+              artifacts/cfmonitor-linux-amd64 artifacts/cfmonitor-linux-arm64 \
+              artifacts/install.sh artifacts/manifest.json artifacts/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            check_dir="$RUNNER_TEMP/cfmonitor-draft-check"
+            gh release download "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$check_dir" --clobber
+            cmp artifacts/manifest.json "$check_dir/manifest.json"
+            (cd "$check_dir" && sha256sum -c "$GITHUB_WORKSPACE/artifacts/SHA256SUMS")
+            main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+            if [ "$main_sha" != "$GITHUB_SHA" ]; then echo "错误：main 已更新，保留草稿，请重新发布最新 main。" >&2; exit 1; fi
+            gh release edit "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          fi
+      - name: 校验公开 Release 下载文件和摘要
+        shell: bash
+        run: |
+          set -eu
+          check_dir="$RUNNER_TEMP/cfmonitor-release-check"
+          mkdir -p "$check_dir"
+          for name in cfmonitor-linux-amd64 cfmonitor-linux-arm64 install.sh manifest.json; do
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+              "$AGENT_BASE_URL/$name" -o "$check_dir/$name"
+          done
+          cmp artifacts/manifest.json "$check_dir/manifest.json"
+          (cd "$check_dir" && sha256sum -c "$GITHUB_WORKSPACE/artifacts/SHA256SUMS")
+      - name: 部署自动读取最新正式 Release 的 Cloudflare Worker
+        shell: bash
+        run: |
+          set -eu
+          pnpm exec wrangler deploy --keep-vars --message "安装与升级自动读取最新正式 Release；本次构建 $AGENT_VERSION"

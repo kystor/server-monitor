@@ -23,6 +23,6 @@ class_name = "TerminalRoom"
 tag = "v1"
 new_sqlite_classes = ["PresenceHub", "AgentHub", "TerminalRoom"]
 [[rules]]
-type = "Data"
+type = "Text"
 globs = ["**/*.tar.gz"]
 fallthrough = true
