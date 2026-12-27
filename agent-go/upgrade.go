@@ -56,7 +56,7 @@ func runUpgrade(configPath string) error {
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&reply); err != nil {
 		return errors.New("升级清单格式无效")
 	}
-	if len(reply.Version) != 40 || strings.Trim(reply.Version, "0123456789abcdef") != "" || reply.Installer == "" || len(reply.SHA256) != 64 {
+	if !validReleaseVersion(reply.Version) || reply.Installer == "" || len(reply.SHA256) != 64 {
 		return errors.New("升级清单字段无效")
 	}
 	digest := sha256.Sum256([]byte(reply.Installer))
@@ -96,4 +96,24 @@ func runUpgrade(configPath string) error {
 	cmd.Stdin = bytes.NewReader(config)
 	cmd.Stdout, cmd.Stderr = log.Writer(), log.Writer()
 	return cmd.Run()
+}
+
+// validReleaseVersion 接受简洁版本号（V0.1）与历史提交号版本，保证旧 Release 可升级。
+func validReleaseVersion(v string) bool {
+	if len(v) == 40 && strings.Trim(v, "0123456789abcdef") == "" {
+		return true
+	}
+	if !strings.HasPrefix(v, "V") {
+		return false
+	}
+	parts := strings.Split(v[1:], ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
 }

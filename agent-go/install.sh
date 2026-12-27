@@ -17,6 +17,7 @@ PENDING=$ROOT/pending-upgrade
 LEGACY_BACKUPS=/var/lib/cfmonitor/backups
 LEGACY_PENDING=/var/lib/cfmonitor/pending-upgrade
 PENDING_FILE=$PENDING
+STATUS=$ROOT/upgrade-status.json
 TMP=
 BACKUP=
 SWITCHED=0
@@ -68,6 +69,7 @@ service_action() {
   fi
 }
 restore() {
+  write_status Rollback '正在执行版本回滚'
   warning '升级未通过，正在恢复本次变更文件；现有终端会话无法恢复。'
   service_action stop cf-probe >/dev/null 2>&1 || :
   service_action stop cfmon-term >/dev/null 2>&1 || :
@@ -99,6 +101,7 @@ finish() {
   result=$?
   trap - EXIT HUP INT TERM
   if [ "$COMPLETE" != 1 ]; then
+    write_status Failed "安装失败，步骤：$STEP"
     failure "安装失败，步骤：$STEP；详细记录：$LOG（不包含口令和终端正文）。"
     result=1
     if [ "$SWITCHED" = 1 ]; then
@@ -121,6 +124,28 @@ wait_health() {
     sleep 2
   done
   return 1
+}
+
+
+# 网页终端里执行安装命令时自脱离：升级会停掉终端服务，
+# 安装任务必须独立于终端会话继续运行（setsid 换新会话，关终端不被清理）。
+if [ "${CFMON_DETACH:-}" = 1 ] && [ "${CFMON_DETACHED:-}" != 1 ] && [ "${1:-}" != --uninstall ]; then
+  mkdir -p "$ROOT"; chmod 700 "$ROOT"
+  cp "$0" "$ROOT/.installer-detached.sh"; chmod 700 "$ROOT/.installer-detached.sh"
+  cat > "$ROOT/.install-config"; chmod 600 "$ROOT/.install-config"
+  printf '{"state":"Pending","version":"%s","updated_at":"%s","message":"升级任务已交接后台"}' "$CFMON_RELEASE_VERSION" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > "$STATUS"
+  if command -v setsid >/dev/null 2>&1; then
+    setsid env CFMON_DETACHED=1 sh "$ROOT/.installer-detached.sh" "$@" < "$ROOT/.install-config" >> "$LOG" 2>&1 &
+  else
+    nohup env CFMON_DETACHED=1 sh "$ROOT/.installer-detached.sh" "$@" < "$ROOT/.install-config" >> "$LOG" 2>&1 &
+  fi
+  printf '  ✓ 升级任务已独立后台运行，终端断开不会中断。\n'
+  printf '  › 重新连接后运行 starmt 查看升级状态；日志：%s\n' "$LOG"
+  exit 0
+fi
+write_status() {
+  [ -d "$ROOT" ] || return 0
+  printf '{"state":"%s","version":"%s","updated_at":"%s","message":"%s"}' "$1" "$CFMON_RELEASE_VERSION" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$2" > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
 }
 
 [ "$(id -u)" = 0 ] || { failure '请使用 root 或 sudo 执行安装。'; exit 1; }
@@ -223,6 +248,7 @@ for directory in "$ROOT"/.install.*; do
 done
 TMP=$(mktemp -d "$ROOT"/.install.XXXXXXXX)
 cp "$0" "$TMP/installer.sh"
+write_status Downloading '正在下载新版程序'
 step '下载并验证正式版程序'
 if ! curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
   --connect-timeout 10 --max-time 180 --retry 2 --max-filesize 33554432 "$DOWNLOAD" -o "$TMP/cfmonitor" > "$TMP/download.log" 2>&1; then
@@ -233,6 +259,7 @@ if ! curl --fail --show-error --silent --location --proto '=https' --proto-redir
 fi
 [ -s "$TMP/cfmonitor" ] || { failure '下载没有生成有效程序文件。'; exit 1; }
 if ! printf '%s  %s\n' "$SHA" "$TMP/cfmonitor" | sha256sum -c - >/dev/null 2>&1; then failure '程序 SHA256 校验失败，拒绝安装。'; exit 1; fi
+write_status Verifying '正在校验程序'
 chmod 700 "$TMP/cfmonitor"
 [ "$("$TMP/cfmonitor" version)" = "$CFMON_RELEASE_VERSION" ] || { failure '程序版本与固定清单不一致，拒绝安装。'; exit 1; }
 step '自动识别主机与容器环境'
@@ -383,9 +410,9 @@ while :; do
   printf '\n%s╭──────────────────────────────╮%s\n' "$C_TITLE" "$C_RESET"
   printf '%s│       CF Monitor 探针管理    │%s\n' "$C_TITLE" "$C_RESET"
   printf '%s├──────────────────────────────┤%s\n' "$C_TITLE" "$C_RESET"
-  printf '  1  升级探针（后台运行）\n  2  卸载探针\n  3  查看最近日志\n  4  查看连接状态\n  5  重启容器内探针\n  0  退出菜单\n'
+  printf '  1  升级探针（后台运行）\n  2  卸载探针\n  3  查看最近日志\n  4  查看连接状态\n  5  重启容器内探针\n  6  查看升级状态\n  0  退出菜单\n'
   printf '%s╰──────────────────────────────╯%s\n' "$C_TITLE" "$C_RESET"
-  printf '  请选择 [0-5]：'
+  printf '  请选择 [0-6]：'
   IFS= read -r choice || exit 0
   case "$choice" in
     1)
@@ -435,8 +462,11 @@ while :; do
       # 维护进程与当前终端分离后再停终端；复用安装器的服务/握手/回滚流程。
       if "$BIN" background --task restart --config "$CONFIG"; then menu_ok '已启动后台重启，请稍后重新连接。'; else menu_error '重启任务启动失败。'; fi
       ;;
+    6)
+      if [ -f "$ROOT/upgrade-status.json" ]; then cat "$ROOT/upgrade-status.json"; printf '\n'; else menu_note '暂无升级状态记录。'; fi
+      ;;
     0) menu_note '已退出探针管理菜单。'; exit 0 ;;
-    *) menu_error '请输入 0 至 5。' ;;
+    *) menu_error '请输入 0 至 6。' ;;
   esac
 done
 EOF
@@ -470,6 +500,7 @@ for pair in "cfmonitor:$BIN" "config.json:$CONFIG" "installer.sh:$ROOT/installer
   mkdir -p "$BACKUP$(dirname "$path")"
   if [ -f "$path" ]; then cp -p "$path" "$BACKUP$path"; else : > "$BACKUP$path.absent"; fi
 done
+write_status Installing '正在安装'
 step '安装程序并重启服务'
 warning '即将重启两个独立服务；当前终端 Shell 会结束，配置和已有流量不会清零。'
 # 先持久记录事务；SIGKILL 或断电后，下一次相同命令先恢复旧版。
@@ -503,6 +534,7 @@ if [ "$MANAGER" = systemd ]; then
 elif [ "$MANAGER" = openrc ]; then rc-update add cf-probe default; rc-update add cfmon-term default; fi
 # 清除本机临时健康状态，避免把切换前的成功当成新版本握手成功。
 rm -f /run/cfmonitor/probe.json /run/cfmonitor/terminal.json
+write_status Starting '正在启动新版探针'
 service_action start cf-probe
 service_action start cfmon-term
 step '确认探针上报与终端连接'
@@ -545,6 +577,7 @@ rmdir /var/lib/cfmonitor /var/log/cfmonitor 2>/dev/null || :
 printf '\n%s╭────────────────────────────────────────────╮%s\n' "$C_OK" "$C_RESET"
 printf '%s│           探针安装 / 升级完成              │%s\n' "$C_OK" "$C_RESET"
 printf '%s╰────────────────────────────────────────────╯%s\n' "$C_OK" "$C_RESET"
+write_status Success '升级成功'
 success "版本：$CFMON_RELEASE_VERSION；指标与终端握手均已确认。"
 info '快捷菜单：运行 starmt（普通账号可用 sudo starmt）'
 info '菜单支持：升级探针、卸载探针、查看最近日志。'

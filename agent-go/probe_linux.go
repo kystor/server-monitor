@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
@@ -55,6 +54,8 @@ type collector struct {
 	dynamic          map[string]string
 	http             *http.Client
 	container        *containerStats
+	diskUsedCache    uint64
+	diskUsedAt       time.Time
 }
 
 func newCollector(c Config) (*collector, error) {
@@ -74,7 +75,7 @@ func newCollector(c Config) (*collector, error) {
 		"os":       strings.TrimSpace(h.Platform + " " + h.PlatformVersion), "arch": h.KernelArch,
 		"boot_time": time.Unix(int64(h.BootTime), 0).Format("2006-01-02 15:04:05"),
 		"boot_id":   strings.TrimSpace(string(bootID)), "cpu_info": fmt.Sprintf("%s (%d Cores)", cpuInfo, cores),
-		"virt": strings.ToUpper(h.VirtualizationSystem),
+		"virt": currentVirt(),
 	}
 	stats, err := cpu.Times(false)
 	if err != nil || len(stats) == 0 {
@@ -119,7 +120,7 @@ func (p *collector) sample() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	usage, err := disk.Usage("/")
+	diskTotalMiB, diskUsedMiB, diskPct, err := diskMetrics(p.c.DiskTotalGB, &p.diskUsedCache, &p.diskUsedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +171,9 @@ func (p *collector) sample() (map[string]string, error) {
 	m["ram_used"] = strconv.FormatUint(ram.Used/1024/1024, 10)
 	m["swap_total"] = strconv.FormatUint(swap.Total/1024/1024, 10)
 	m["swap_used"] = strconv.FormatUint(swap.Used/1024/1024, 10)
-	m["disk"] = fmt.Sprintf("%.2f", usage.UsedPercent)
-	m["disk_total"] = strconv.FormatUint(usage.Total/1024/1024, 10)
-	m["disk_used"] = strconv.FormatUint(usage.Used/1024/1024, 10)
+	m["disk"] = fmt.Sprintf("%.2f", diskPct)
+	m["disk_total"] = strconv.FormatUint(diskTotalMiB, 10)
+	m["disk_used"] = strconv.FormatUint(diskUsedMiB, 10)
 	m["net_rx"] = strconv.FormatUint(rx, 10)
 	m["net_tx"] = strconv.FormatUint(tx, 10)
 	m["net_in_speed"] = fmt.Sprintf("%.0f", in)

@@ -11,7 +11,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/binary-install.js', import.meta.url), 'utf8').replaceAll('export ', '');
 const env = { AGENT_RELEASE_REPO: 'example/monitor' };
 const releases = 'https://github.com/example/monitor/releases';
-const version = 'a'.repeat(40);
+const version = 'V0.1';
 const script = '#!/bin/sh\nprintf "配套安装脚本\\n"\n';
 const digest = text => createHash('sha256').update(text).digest('hex');
 const bash = process.platform === 'win32' ? 'E:/Git/bin/bash.exe' : '/bin/sh';
@@ -36,7 +36,7 @@ test('始终读取最新正式 Release，不依赖后台固定版本；一次安
     return url.endsWith('manifest.json') ? Response.json(current) : new Response(script);
   });
   const selected = await api.latestRelease(env);
-  current = manifest('c'.repeat(40));
+  current = manifest('V0.2');
   assert.equal(await api.releaseInstaller(selected), script);
   assert.equal(urls[0], releases + '/latest/download/manifest.json');
   assert.equal(urls[1], manifest().base_url + '/install.sh');
