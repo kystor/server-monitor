@@ -182,25 +182,10 @@ test('只有心跳的会话仍会到达空闲上限，避免 PTY 永久占用', 
   assert.equal(h.room.closed, true);
 });
 
-test('旧版 Agent 无回执时兼容放行会话创建', async () => {
-  const h = harness();
-  const hub = new h.AgentHub(h.ctx, h.env);
-  h.socket('agent');
-  const result = hub.open(new Request('https://hub/open', { method: 'POST', body: JSON.stringify({ session_id: 'sid' }) }));
-  await new Promise(setImmediate);
-  const timer = [...h.timers.values()].find((x) => x.ms === 1500);
-  assert.ok(timer);
-  timer.fn();
-  const response = await result;
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).acked, false);
-});
-
 test('term.open 必须确认；12 秒超时返回失败而非假成功', async () => {
   const h = harness();
   const hub = new h.AgentHub(h.ctx, h.env);
-  const agent = h.socket('agent');
-  agent.serializeAttachment({ lastSeen: Date.now(), version: 'V0.1' });
+  h.socket('agent');
   const result = hub.open(new Request('https://hub/open', { method: 'POST', body: JSON.stringify({ session_id: 'sid' }) }));
   await new Promise(setImmediate);
   const timer = [...h.timers.values()].find((x) => x.ms === 12000);

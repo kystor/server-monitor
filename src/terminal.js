@@ -58,17 +58,14 @@ export class AgentHub extends DurableObject {
   }
 
   agentSocket() {
-    const sockets = this.ctx.getWebSockets('agent').filter((ws) => ws.readyState === 1);
-    const byNewest = (a, b) => {
+    return this.ctx.getWebSockets('agent').filter((ws) => {
+      const a = ws.deserializeAttachment() || {};
+      return ws.readyState === 1 && Date.now() - a.lastSeen < HEARTBEAT_MS;
+    }).sort((a, b) => {
       const aa = a.deserializeAttachment() || {};
       const ba = b.deserializeAttachment() || {};
       return Number(ba.connectedAt || 0) - Number(aa.connectedAt || 0);
-    };
-    // 旧版 Agent 不发心跳，lastSeen 会过期；没有新鲜连接时退回任意存活连接兼容旧版。
-    return sockets.filter((ws) => {
-      const a = ws.deserializeAttachment() || {};
-      return Date.now() - a.lastSeen < HEARTBEAT_MS;
-    }).sort(byNewest)[0] || sockets.sort(byNewest)[0] || null;
+    })[0] || null;
   }
 
   async open(request) {
@@ -87,7 +84,7 @@ export class AgentHub extends DurableObject {
     if (!ack.ok) {
       return json({ online: true, opened: false, error: ack.reason || 'agent_error' }, 409);
     }
-    return json({ online: true, opened: true, acked: !ack.unacked });
+    return json({ online: true, opened: true, acked: true });
   }
 
   requestOpen(ws, sessionId, size) {
@@ -107,14 +104,7 @@ export class AgentHub extends DurableObject {
         resolve(result);
       };
       entry.finish = finish;
-      // 旧版 Agent 不回 term.opened 回执：无简洁版本号的连接按兼容模式，
-      // 短暂等待后放行会话创建，浏览器侧 ready 超时兜底。
-      const version = String((ws.deserializeAttachment() || {}).version || '');
-      if (!/^V\d/.test(version)) {
-        timer = setTimeout(() => finish({ ok: true, unacked: true }), 1500);
-      } else {
-        timer = setTimeout(() => finish({ ok: false, reason: 'agent_timeout' }), OPEN_TIMEOUT_MS);
-      }
+      timer = setTimeout(() => finish({ ok: false, reason: 'agent_timeout' }), OPEN_TIMEOUT_MS);
       this.pending.set(sessionId, entry);
       this.sendOpen(entry, ws);
     });
@@ -216,7 +206,7 @@ export class AgentHub extends DurableObject {
     if (data.type === 'term.opened') {
       const sid = String(data.session_id || '');
       const entry = sid ? this.pending.get(sid) : null;
-      if (entry && entry.ws === ws && (!data.request_id || data.request_id === entry.requestId)) {
+      if (entry && entry.ws === ws && data.request_id === entry.requestId) {
         entry.finish({ ok: !!data.ok, reason: String(data.reason || 'agent_error') });
       }
       return;
@@ -271,16 +261,14 @@ export class TerminalRoom extends DurableObject {
     return this.ctx.getWebSockets('browser').find((ws) => ws.readyState === 1) || null;
   }
   agentSocket() {
-    const sockets = this.ctx.getWebSockets('agent').filter((ws) => ws.readyState === 1);
-    const byNewest = (a, b) => {
+    return this.ctx.getWebSockets('agent').filter((ws) => {
+      const a = ws.deserializeAttachment() || {};
+      return ws.readyState === 1 && Date.now() - a.lastSeen < HEARTBEAT_MS;
+    }).sort((a, b) => {
       const aa = a.deserializeAttachment() || {};
       const ba = b.deserializeAttachment() || {};
       return Number(ba.connectedAt || 0) - Number(aa.connectedAt || 0);
-    };
-    return sockets.filter((ws) => {
-      const a = ws.deserializeAttachment() || {};
-      return Date.now() - a.lastSeen < HEARTBEAT_MS;
-    }).sort(byNewest)[0] || sockets.sort(byNewest)[0] || null;
+    })[0] || null;
   }
 
   async fetch(request) {
