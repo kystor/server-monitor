@@ -301,7 +301,11 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         if (!node) return new Response('Node not found', { status: 404 });
         const manifest = await latestRelease(env);
         const script = await releaseInstaller(manifest);
-        return Response.json({ version: manifest.version, installer: script, sha256: manifest.installer.sha256 }, {
+        // 旧版探针只接受 40 位提交号版本：未上报简洁版本号的旧版，
+        // 返回安装脚本摘要前 40 位作为兼容版本标识，校验通过后正常执行安装脚本升级。
+        const clientVersion = String(data.version || '');
+        const replyVersion = /^V\d+\.\d+(\.\d+)?$/.test(clientVersion) ? manifest.version : manifest.installer.sha256.slice(0, 40);
+        return Response.json({ version: replyVersion, installer: script, sha256: manifest.installer.sha256 }, {
           headers: { 'Cache-Control': 'no-store' },
         });
       } catch { return new Response('升级清单不可用', { status: 503 }); }
