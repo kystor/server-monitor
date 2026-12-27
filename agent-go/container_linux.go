@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 )
 
@@ -220,7 +221,7 @@ func (s *containerStats) sample() (map[string]string, error) {
 		return nil, err
 	}
 	return map[string]string{
-		"cpu": fmt.Sprintf("%.2f", pct), "cpu_info": fmt.Sprintf("容器配额：%.2f 核", cores),
+		"cpu": fmt.Sprintf("%.2f", pct), "cpu_info": containerCPUInfo(cores),
 		"ram":       fmt.Sprintf("%.2f", min(100, float64(used)/float64(limit)*100)),
 		"ram_total": strconv.FormatUint(limit/1024/1024, 10), "ram_used": strconv.FormatUint(used/1024/1024, 10),
 		"swap_total": strconv.FormatUint(swapLimit/1024/1024, 10), "swap_used": strconv.FormatUint(swapUsed/1024/1024, 10),
@@ -228,4 +229,12 @@ func (s *containerStats) sample() (map[string]string, error) {
 		"boot_time": now.Add(-time.Duration(up) * time.Second).Format("2006-01-02 15:04:05"), "boot_id": boot,
 		"load": "容器不提供独立负载", "metrics_scope": "container",
 	}, nil
+}
+
+func containerCPUInfo(cores float64) string {
+    info, _ := cpu.Info()
+    if len(info) > 0 && info[0].ModelName != "" {
+        return fmt.Sprintf("%s (%.2f Cores)", info[0].ModelName, cores)
+    }
+    return fmt.Sprintf("容器配额：%.2f 核", cores)
 }

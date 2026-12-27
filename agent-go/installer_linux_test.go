@@ -263,7 +263,7 @@ func TestInstallerLifecycle(t *testing.T) {
 				t.Fatalf("探针环境判断与安装器不一致：%s %v", evidence, err)
 			}
 			metrics := reportedMetrics.Load().(map[string]string)
-			if metrics["metrics_scope"] != "container" || metrics["ram_total"] != "384" || metrics["cpu_info"] != "容器配额：0.50 核" {
+			if metrics["metrics_scope"] != "container" || metrics["ram_total"] != "384" || !strings.Contains(metrics["cpu_info"], "0.50 Cores") && metrics["cpu_info"] != "容器配额：0.50 核" {
 				t.Fatalf("未按 Docker 384MiB/半核配额采集：%v", metrics)
 			}
 			if !strings.Contains(output, "容器重启自启需") {
