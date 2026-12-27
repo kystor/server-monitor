@@ -78,6 +78,18 @@ async function listLiveTermSessions(env, nodeId, roomState) {
   return live;
 }
 
+
+function applyDiskQuota(server) {
+  const quotaMiB = (Number(server?.disk_quota_gb) || 0) * 1024;
+  const totalMiB = parseFloat(server?.disk_total || 0) || 0;
+  if (quotaMiB > 0 && totalMiB > quotaMiB) {
+    const usedMiB = parseFloat(server.disk_used || 0) || 0;
+    server.disk_used = String(Math.round(usedMiB * quotaMiB / totalMiB));
+    server.disk_total = String(Math.round(quotaMiB));
+  }
+  return server;
+}
+
 async function handleRequest(request, env, ctx, updateAttempt = 0) {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname.startsWith('/terminal-assets/')) return terminalAssetResponse(url.pathname);
@@ -297,7 +309,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         if (!env.API_SECRET || data.secret !== env.API_SECRET || typeof data.id !== 'string' || !data.id || data.id.length > 64) {
           return new Response('Unauthorized', { status: 401 });
         }
-        const node = await env.DB.prepare('SELECT id FROM servers WHERE id = ?').bind(data.id).first();
+        const node = await env.DB.prepare('SELECT id, disk_quota_gb FROM servers WHERE id = ?').bind(data.id).first();
         if (!node) return new Response('Node not found', { status: 404 });
         const manifest = await latestRelease(env);
         const script = await releaseInstaller(manifest);
@@ -305,7 +317,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         // 返回安装脚本摘要前 40 位作为兼容版本标识，校验通过后正常执行安装脚本升级。
         const clientVersion = String(data.version || '');
         const replyVersion = /^V\d+\.\d+(\.\d+)?$/.test(clientVersion) ? manifest.version : manifest.installer.sha256.slice(0, 40);
-        return Response.json({ version: replyVersion, installer: script, sha256: manifest.installer.sha256 }, {
+        return Response.json({ version: replyVersion, installer: script, sha256: manifest.installer.sha256, disk_total_gb: Number(node.disk_quota_gb) || 0 }, {
           headers: { 'Cache-Control': 'no-store' },
         });
       } catch { return new Response('升级清单不可用', { status: 503 }); }
@@ -2080,7 +2092,7 @@ Invoke-Expression $script
     const countryStats = {}; 
 
     if (results && results.length > 0) {
-      for (const server of results) {
+      for (const server of results) { applyDiskQuota(server);
         let amount = 0; let remValue = 0;
         if (server.price && server.price.match(/[\d.]+/)) {
             let rawAmount = parseFloat(server.price.match(/[\d.]+/)[0]) || 0;
@@ -2153,7 +2165,7 @@ Invoke-Expression $script
       const idParam = url.searchParams.get('id');
 
       if (idParam && !isAjax) {
-        const server = await env.DB.prepare('SELECT * FROM servers WHERE id = ?').bind(idParam).first();
+        const server = applyDiskQuota(await env.DB.prepare('SELECT * FROM servers WHERE id = ?').bind(idParam).first());
         if (!server || server.is_hidden === 'true') return new Response('Server Not Found', { status: 404 });
         
         const cCode = (server.country || 'xx').toLowerCase();
