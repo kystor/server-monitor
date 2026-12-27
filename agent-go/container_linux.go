@@ -226,6 +226,6 @@ func (s *containerStats) sample() (map[string]string, error) {
 		"swap_total": strconv.FormatUint(swapLimit/1024/1024, 10), "swap_used": strconv.FormatUint(swapUsed/1024/1024, 10),
 		"uptime":    fmt.Sprintf("%d days, %02d:%02d", up/86400, up%86400/3600, up%3600/60),
 		"boot_time": now.Add(-time.Duration(up) * time.Second).Format("2006-01-02 15:04:05"), "boot_id": boot,
-		"virt": "容器", "load": "容器不提供独立负载", "metrics_scope": "container",
+		"load": "容器不提供独立负载", "metrics_scope": "container",
 	}, nil
 }

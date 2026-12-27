@@ -63,11 +63,10 @@ func detectVirt(readFile func(string) ([]byte, error), getenv func(string) strin
 	}
 	cpuinfo := read("/proc/cpuinfo")
 	if strings.Contains(cpuinfo, "hypervisor") {
-		// 有 hypervisor 标志但 DMI 无法区分厂商时不强行归类。
-		if strings.Contains(cpuinfo, "kvm") {
-			return "KVM"
-		}
-		return "Unknown"
+		// VMware/Hyper-V/Xen 已由上面的 DMI 标记区分；剩余带 hypervisor
+		// 标志的虚拟机绝大多数是 KVM/QEMU（商家常把 DMI 改成自家品牌，
+		// 如 LowEndCloud，systemd-detect-virt 靠 CPUID 签名判为 kvm）。
+		return "KVM"
 	}
 	if strings.TrimSpace(dmi) != "" {
 		return "Bare Metal"

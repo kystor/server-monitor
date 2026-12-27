@@ -36,6 +36,7 @@ func TestDetectVirt(t *testing.T) {
 			"/proc/1/cgroup":               "0::/init.scope",
 			"/proc/self/mountinfo":         "1 0 8:1 / / rw - ext4 /dev/vda1 rw\n2 0 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup rw",
 		}, "KVM"},
+		{"商家改名dmi的kvm", map[string]string{"/sys/class/dmi/id/sys_vendor": "LowEndCloud", "/proc/cpuinfo": "flags: hypervisor"}, "KVM"},
 		{"未知", map[string]string{}, "Unknown"},
 		{"嵌套docker优先", map[string]string{"/.dockerenv": "", "/sys/class/dmi/id/sys_vendor": "QEMU"}, "Docker"},
 	}
