@@ -1140,7 +1140,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     // ==========================================
     if (request.method === 'GET' && url.pathname === sys.admin_path) {
       if (!(await checkAuth())) return authResponse(sys.admin_title);
-      const { results } = await env.DB.prepare('SELECT id, name, last_updated, server_group, price, expire_date, bandwidth, traffic_limit, agent_os, is_hidden, reset_day, term_epoch, term_version, disk_quota_gb, install_epoch FROM servers').all();
+      const { results } = await env.DB.prepare('SELECT id, name, last_updated, server_group, price, expire_date, bandwidth, traffic_limit, agent_os, os, arch, virt, is_hidden, reset_day, term_epoch, term_version, disk_quota_gb, install_epoch FROM servers').all();
       const now = Date.now();
       const offlineThresMs = effectiveOfflineMs(sys);
       
@@ -1153,7 +1153,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           
           const cmds = await getCmds(s);
           const osType = cmds.osType;
-          const osLabel = ({ auto: '待探针识别', windows: 'Windows', container: '容器', alpine: 'Alpine Linux', debian: 'Linux', linux: 'Linux' })[osType] || '待探针识别';
+          const osLabel = [s.os, s.arch, s.virt].filter(Boolean).join(' | ') || ({ auto: '待探针识别', windows: 'Windows', container: '容器', alpine: 'Alpine Linux', debian: 'Linux', linux: 'Linux' })[osType] || '待探针识别';
           
           trs += `
             <tr>
