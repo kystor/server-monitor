@@ -1414,7 +1414,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             <input type="number" id="editResetDay" placeholder="1" min="1" max="31">
             <label for="editBandwidth">带宽 (前端徽章)</label> <input type="text" id="editBandwidth" placeholder="如：1Gbps 或 200Mbps">
             <label for="editTraffic">流量总量 (前端徽章)</label> <input type="text" id="editTraffic" placeholder="如：1TB/月">
-            <label for="editDiskQuota">分配硬盘容量 GB（容器配额，留空自动识别；改后需重跑安装命令生效）</label> <input type="number" id="editDiskQuota" placeholder="如：10" min="0" step="0.1">
+            <label for="editDiskQuota">分配硬盘容量 GB（容器配额，留空自动识别；保存后前端立即生效）</label> <input type="number" id="editDiskQuota" placeholder="如：10" min="0" step="0.1">
             <div style="text-align: right; margin-top: 10px;">
               <button onclick="closeModal()" class="ui-button">取消</button>
               <button id="btn-save-edit" onclick="saveEdit()" class="btn btn-blue" style="padding: 8px 15px;">保存更改</button>
