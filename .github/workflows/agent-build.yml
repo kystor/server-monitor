@@ -58,7 +58,8 @@ jobs:
           GOARCH: ${{ matrix.arch }}
         run: |
           mkdir -p ../artifacts
-          go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_SHA}" -o ../artifacts/cfmonitor-linux-${GOARCH} .
+          version=$(cat ../VERSION)
+          go build -trimpath -ldflags="-s -w -X main.version=$version" -o ../artifacts/cfmonitor-linux-${GOARCH} .
           go test -c -o ../artifacts/agent-test-${GOARCH}
           if readelf -l ../artifacts/cfmonitor-linux-${GOARCH} | grep -q INTERP; then
             echo "错误：程序包含动态加载器"
@@ -136,10 +137,10 @@ jobs:
           merge-multiple: true
           path: artifacts
       - name: 同一提交生成版本清单与 SHA256
-        env:
-          AGENT_VERSION: ${{ github.sha }}
-          AGENT_BASE_URL: https://github.com/${{ github.repository }}/releases/download/agent-${{ github.sha }}
-        run: node scripts/build-agent.mjs
+        run: |
+          export AGENT_VERSION=$(cat VERSION)
+          export AGENT_BASE_URL=https://github.com/${{ github.repository }}/releases/download/agent-$AGENT_VERSION
+          node scripts/build-agent.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: cfmonitor-${{ github.sha }}
@@ -156,9 +157,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      AGENT_VERSION: ${{ github.sha }}
-      AGENT_RELEASE_TAG: agent-${{ github.sha }}
-      AGENT_BASE_URL: https://github.com/${{ github.repository }}/releases/download/agent-${{ github.sha }}
     steps:
       - name: 确认正式发布分支和 Cloudflare 凭据
         shell: bash
@@ -188,6 +186,9 @@ jobs:
         shell: bash
         run: |
           set -eu
+          export AGENT_VERSION=$(cat VERSION)
+          export AGENT_RELEASE_TAG=agent-$AGENT_VERSION
+          export AGENT_BASE_URL=https://github.com/${{ github.repository }}/releases/download/$AGENT_RELEASE_TAG
           # 旧 SHA 可能包含不同的工作流定义；仅发布当前 main，避免权限冲突和版本倒退。
           main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           if [ "$main_sha" != "$GITHUB_SHA" ]; then
@@ -199,7 +200,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target main --draft \
               --title "CF Monitor Agent $AGENT_VERSION" \
-              --notes "通过双架构构建及 Debian/Ubuntu/Alpine 主机和容器验收。包含配套二进制、install.sh、manifest.json 和 SHA256SUMS。后台安装及菜单升级自动使用最新正式 Release；已运行节点不会自行升级。构建提交：$AGENT_VERSION。"
+              --notes "通过双架构构建及 Debian/Ubuntu/Alpine 主机和容器验收。包含配套二进制、install.sh、manifest.json 和 SHA256SUMS。后台安装及菜单升级自动使用最新正式 Release；已运行节点不会自行升级。构建提交：$GITHUB_SHA。"
           fi
           if [ "$(gh release view "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')" = true ]; then
             gh release upload "$AGENT_RELEASE_TAG" \
@@ -213,11 +214,17 @@ jobs:
             main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
             if [ "$main_sha" != "$GITHUB_SHA" ]; then echo "错误：main 已更新，保留草稿，请重新发布最新 main。" >&2; exit 1; fi
             gh release edit "$AGENT_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          else
+            echo "错误：版本号 $AGENT_VERSION 已发布，请先递增 VERSION 文件" >&2
+            exit 1
           fi
       - name: 校验公开 Release 下载文件和摘要
         shell: bash
         run: |
           set -eu
+          export AGENT_VERSION=$(cat VERSION)
+          export AGENT_RELEASE_TAG=agent-$AGENT_VERSION
+          export AGENT_BASE_URL=https://github.com/${{ github.repository }}/releases/download/$AGENT_RELEASE_TAG
           check_dir="$RUNNER_TEMP/cfmonitor-release-check"
           mkdir -p "$check_dir"
           for name in cfmonitor-linux-amd64 cfmonitor-linux-arm64 install.sh manifest.json; do
@@ -230,4 +237,4 @@ jobs:
         shell: bash
         run: |
           set -eu
-          pnpm exec wrangler deploy --keep-vars --var "AGENT_RELEASE_REPO:${{ github.repository }}" --message "安装与升级自动读取最新正式 Release；本次构建 $AGENT_VERSION"
+          pnpm exec wrangler deploy --keep-vars --var "AGENT_RELEASE_REPO:${{ github.repository }}" --message "安装与升级自动读取最新正式 Release；本次构建 $(cat VERSION)"
