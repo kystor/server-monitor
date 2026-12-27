@@ -30,6 +30,7 @@ type Config struct {
 	MemoryMiB         int      `json:"memory_mib,omitempty"`
 	StatusDir         string   `json:"status_dir,omitempty"`
 	MetricsScope      string   `json:"metrics_scope,omitempty"`
+	DiskTotalGB       float64  `json:"disk_total_gb,omitempty"`
 }
 
 func loadConfig(path, role string) (Config, error) {
@@ -59,6 +60,9 @@ func loadConfig(path, role string) (Config, error) {
 }
 
 func (c *Config) validate(role string) error {
+	if c.DiskTotalGB < 0 || c.DiskTotalGB > 1048576 {
+		return errors.New("disk_total_gb 超出允许范围")
+	}
 	if c.MetricsScope != "" && c.MetricsScope != "host" && c.MetricsScope != "container" {
 		return errors.New("指标范围必须是 host 或 container")
 	}
