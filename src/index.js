@@ -20,7 +20,7 @@ import {
   issuePresenceTicket,
   issueTerminalTicket,
   verifyTicket,
-  deriveAgentToken,
+  deriveAgentToken, deriveInstallToken, safeEqual,
   verifyAgentToken,
 } from './terminal-auth.js';
 
@@ -146,7 +146,9 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           term_epoch: "INTEGER DEFAULT 0",
           term_version: "TEXT DEFAULT ''",
           traffic_revision: "INTEGER DEFAULT 0",
-          traffic_state: "TEXT DEFAULT '{}'"
+          traffic_state: "TEXT DEFAULT '{}'",
+          install_epoch: "INTEGER DEFAULT 0",
+          disk_quota_gb: "TEXT DEFAULT ''"
         };
 
         for (const [colName, colDef] of Object.entries(newCols)) {
@@ -201,14 +203,18 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     // 后台标题与站点标题各用一个 realm 会导致反复弹登录框。
     const AUTH_REALM = 'CF-Monitor';
     const authConfigTag = identity.admin ? 'user:db,pass:db' : 'user:none,pass:none';
-    const authResponse = () => new Response('Unauthorized', {
-      status: 401,
-      headers: {
-        'WWW-Authenticate': `Basic realm="${AUTH_REALM}", charset="UTF-8"`,
-        'X-Auth-Config': authConfigTag,
-        'Cache-Control': 'no-store',
+    // 不再触发浏览器原生 Basic 登录弹窗：页面请求跳自定义登录页，
+    // 接口请求只回 401（已保存的 Basic 凭据仍可被 authenticate 接受）。
+    const authResponse = () => {
+      if (request.method === 'GET' && (request.headers.get('Accept') || '').includes('text/html')) {
+        const next = encodeURIComponent(url.pathname + url.search);
+        return new Response(null, { status: 302, headers: { Location: '/login?next=' + next, 'Cache-Control': 'no-store' } });
       }
-    });
+      return new Response('Unauthorized', {
+        status: 401,
+        headers: { 'X-Auth-Config': authConfigTag, 'Cache-Control': 'no-store' }
+      });
+    };
 
     let sys = {
       site_title: 'Server Monitor Pro', admin_title: '探针管理后台', theme: 'theme1', 
@@ -263,6 +269,26 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
       if (!origin) return true; // non-browser clients (agent) may omit Origin
       try { return new URL(origin).host === target.host; } catch { return false; }
     };
+
+
+    // 短安装命令：长期令牌换取完整安装脚本，可反复使用，后台可重新生成吊销旧令牌。
+    if (request.method === 'GET' && url.pathname.startsWith('/i/')) {
+      const token = url.pathname.slice(3);
+      if (!env.API_SECRET || !/^[A-Za-z0-9_-]{32}$/.test(token)) return new Response('Not found', { status: 404 });
+      const { results: nodes } = await env.DB.prepare('SELECT id, term_epoch, install_epoch, disk_quota_gb FROM servers').all();
+      for (const node of nodes || []) {
+        if (!safeEqual(await deriveInstallToken(env, node.id, node.install_epoch || 0), token)) continue;
+        const script = await installCommand(host, {
+          worker_url: host, node_id: node.id, secret: env.API_SECRET,
+          token: await deriveAgentToken(env, node.id, node.term_epoch || 0),
+          report_interval: Number(sys.report_interval) || 5,
+          ping_ct: sys.ping_node_ct, ping_cu: sys.ping_node_cu, ping_cm: sys.ping_node_cm,
+          disk_total_gb: Number(node.disk_quota_gb) || 0,
+        });
+        return new Response(script + '\n', { headers: { 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store' } });
+      }
+      return new Response('Not found', { status: 404 });
+    }
 
     // 节点菜单使用既有节点通信密钥取得升级脚本；不签发额外票据。
     if (request.method === 'POST' && url.pathname === '/agent/upgrade-manifest') {
@@ -613,17 +639,19 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         // API_SECRET 仍是探针通信密钥；缺失时不要让后台渲染直接抛异常（会显示 1101）。
         if (!env.API_SECRET) {
             const message = '未配置 API_SECRET：请先在 Worker 的变量/机密中设置，再复制安装命令';
-            return { cmd: message, linuxCmd: message, windowsCmd: message, unCmd: '', linuxUnCmd: '', windowsUnCmd: '', osType };
+            return { cmd: message, linuxCmd: message, windowsCmd: message, unCmd: '', linuxUnCmd: '', windowsUnCmd: '', shortCmd: message, osType };
         }
         const termToken = await deriveAgentToken(env, s.id, s.term_epoch || 0);
         const linuxCmd = await installCommand(host, {
               worker_url: host, node_id: s.id, secret: env.API_SECRET, token: termToken,
               report_interval: Number(sys.report_interval) || 5,
               ping_ct: sys.ping_node_ct, ping_cu: sys.ping_node_cu, ping_cm: sys.ping_node_cm,
+              disk_total_gb: Number(s.disk_quota_gb) || 0,
         });
         const linuxUnCmd = await installCommand(host, {}, 'uninstall');
+        const shortCmd = 'curl -fsSL ' + host + '/i/' + await deriveInstallToken(env, s.id, s.install_epoch || 0) + ' | sh';
         return { cmd: osType === 'windows' ? windowsCmd : linuxCmd, unCmd: osType === 'windows' ? windowsUnCmd : linuxUnCmd,
-          linuxCmd, windowsCmd, linuxUnCmd, windowsUnCmd, osType };
+          linuxCmd, windowsCmd, linuxUnCmd, windowsUnCmd, shortCmd, osType };
     };
 
     const sendTelegram = async (msg) => {
@@ -1062,14 +1090,18 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           `).bind(id, name, '0', '0', '0', '0', '0', 0, '0', '0', '0', '0', '0', '', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', '0', '0', '默认分组', '免费', '', '', '', '0', '0', '0', '0', '0', '0', '0', '0', '', 'auto', '{}', 'false', '1').run();
           return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
         } 
+        else if (data.action === 'rotate_install_token') {
+          await env.DB.prepare('UPDATE servers SET install_epoch = COALESCE(install_epoch, 0) + 1 WHERE id = ?').bind(data.id).run();
+          return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
+        }
         else if (data.action === 'delete') {
           await env.DB.prepare('DELETE FROM servers WHERE id = ?').bind(data.id).run();
           return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
         } 
         else if (data.action === 'edit') {
           await env.DB.prepare(`
-            UPDATE servers SET name = ?, server_group = ?, price = ?, expire_date = ?, bandwidth = ?, traffic_limit = ?, is_hidden = ?, reset_day = ? WHERE id = ?
-          `).bind(data.name || 'Unnamed', data.server_group || '默认分组', data.price || '', data.expire_date || '', data.bandwidth || '', data.traffic_limit || '', data.is_hidden || 'false', data.reset_day || '1', data.id).run();
+            UPDATE servers SET name = ?, server_group = ?, price = ?, expire_date = ?, bandwidth = ?, traffic_limit = ?, is_hidden = ?, reset_day = ?, disk_quota_gb = ? WHERE id = ?
+          `).bind(data.name || 'Unnamed', data.server_group || '默认分组', data.price || '', data.expire_date || '', data.bandwidth || '', data.traffic_limit || '', data.is_hidden || 'false', data.reset_day || '1', String(Math.max(0, Number(data.disk_quota_gb) || 0) || ''), data.id).run();
           return new Response(JSON.stringify({ success: true }), { headers: { 'Content-Type': 'application/json' } });
         }
         else if (data.action === 'pull_github') {
@@ -1117,6 +1149,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
                 <div style="display:flex; flex-direction:column; gap:6px;">
                   <div class="install-actions">
                     <input type="hidden" id="cmd-${s.id}" value='${escapeHtml(cmds.linuxCmd)}'>
+                    <input type="hidden" id="short-${s.id}" value='${escapeHtml(cmds.shortCmd || '')}'>
                     <input type="hidden" id="win-cmd-${s.id}" value='${escapeHtml(cmds.windowsCmd)}'>
                     <input type="hidden" id="uncmd-${s.id}" value='${escapeHtml(cmds.linuxUnCmd)}'>
                     <input type="hidden" id="win-uncmd-${s.id}" value='${escapeHtml(cmds.windowsUnCmd)}'>
@@ -1125,7 +1158,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
                   </div>
                   <div class="node-actions">
                     <button onclick="openTerminal('${s.id}')" class="btn btn-blue" style="white-space:nowrap;" ${String(sys.terminal_enabled) === 'true' && s.agent_os !== 'windows' ? '' : 'disabled title="请先在系统设置开启网页终端，Windows 节点不支持"'}>终端</button>
-                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}')" class="btn btn-blue" style="white-space:nowrap;">编辑信息</button>
+                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}', '${s.disk_quota_gb||''}')" class="btn btn-blue" style="white-space:nowrap;">编辑信息</button>
                     <button onclick="deleteServer('${s.id}')" class="btn btn-red" style="white-space:nowrap;">删除节点</button>
                   </div>
                 </div>
@@ -1335,7 +1368,11 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           <div class="modal-content agent-command">
             <h3 id="install-title">安装探针</h3>
             <p class="section-caption">在目标机器对应的终端中运行。系统环境由探针识别并上报，不绑定节点类型。</p>
-            <label for="install-linux">Linux / 容器终端</label>
+            <label for="install-short">Linux 短命令（长期有效，可反复使用）</label>
+            <textarea id="install-short" readonly rows="2" spellcheck="false"></textarea>
+            <button class="btn btn-green" onclick="copyInstallCommand('install-short')">复制短命令</button>
+            <button class="btn btn-gray" onclick="rotateInstallToken()">重新生成令牌（旧短命令失效）</button>
+            <label for="install-linux">Linux / 容器完整命令（备用，永不过期）</label>
             <textarea id="install-linux" readonly rows="4" spellcheck="false"></textarea>
             <button class="btn btn-green" onclick="copyInstallCommand('install-linux')">复制 Linux / 容器命令</button>
             <label for="install-windows">Windows 管理员 PowerShell</label>
@@ -1361,6 +1398,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             <input type="number" id="editResetDay" placeholder="1" min="1" max="31">
             <label for="editBandwidth">带宽 (前端徽章)</label> <input type="text" id="editBandwidth" placeholder="如：1Gbps 或 200Mbps">
             <label for="editTraffic">流量总量 (前端徽章)</label> <input type="text" id="editTraffic" placeholder="如：1TB/月">
+            <label for="editDiskQuota">分配硬盘容量 GB（容器配额，留空自动识别；改后需重跑安装命令生效）</label> <input type="number" id="editDiskQuota" placeholder="如：10" min="0" step="0.1">
             <div style="text-align: right; margin-top: 10px;">
               <button onclick="closeModal()" class="ui-button">取消</button>
               <button id="btn-save-edit" onclick="saveEdit()" class="btn btn-blue" style="padding: 8px 15px;">保存更改</button>
@@ -1495,10 +1533,16 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           function openInstallModal(id, uninstall) {
             const prefix = uninstall ? 'uncmd-' : 'cmd-';
             document.getElementById('install-title').textContent = uninstall ? '卸载探针' : '安装探针';
+            window.currentInstallId = id;
+            document.getElementById('install-short').value = uninstall ? '' : document.getElementById('short-' + id).value;
             document.getElementById('install-linux').value = document.getElementById(prefix + id).value;
             document.getElementById('install-windows').value = document.getElementById('win-' + prefix + id).value;
             document.getElementById('install-feedback').hidden = true;
             document.getElementById('installModal').style.display = 'block';
+          }
+          async function rotateInstallToken() {
+            if (!window.currentInstallId || !confirm('重新生成后旧短命令立即失效，确认？')) return;
+            if (await adminRequest({ action: 'rotate_install_token', id: window.currentInstallId }, null, 'install-feedback')) location.reload();
           }
           function closeInstallModal() { document.getElementById('installModal').style.display = 'none'; }
           async function copyInstallCommand(fieldId) {
@@ -1519,7 +1563,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             const win = window.open(url, '_blank');
             if (!win) location.href = url;
           }
-          function openEditModal(id, name, group, price, expire, bw, traffic, isHidden, resetDay) {
+          function openEditModal(id, name, group, price, expire, bw, traffic, isHidden, resetDay, diskQuota) {
             document.getElementById('editId').value = id;
             document.getElementById('editName').value = name || '';
             document.getElementById('editHidden').value = isHidden === 'true' ? 'true' : 'false';
@@ -1529,6 +1573,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             document.getElementById('editResetDay').value = resetDay || '1';
             document.getElementById('editBandwidth').value = bw || '';
             document.getElementById('editTraffic').value = traffic || '';
+            document.getElementById('editDiskQuota').value = diskQuota || '';
             document.getElementById('editModal').style.display = 'block';
           }
           function closeModal() { document.getElementById('editModal').style.display = 'none'; document.getElementById('edit-feedback').hidden = true; }
@@ -1541,7 +1586,8 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
               expire_date: document.getElementById('editExpire').value, bandwidth: document.getElementById('editBandwidth').value,
               traffic_limit: document.getElementById('editTraffic').value,
               reset_day: document.getElementById('editResetDay').value,
-              is_hidden: document.getElementById('editHidden').value
+              is_hidden: document.getElementById('editHidden').value,
+              disk_quota_gb: document.getElementById('editDiskQuota').value
             };
             if (await adminRequest(data, document.getElementById('btn-save-edit'), 'edit-feedback')) location.reload();
           }

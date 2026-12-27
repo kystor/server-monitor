@@ -748,7 +748,8 @@ export const TERMINAL_CLIENT_JS = String.raw`
   }
 
   function sendLine(cmd) {
-    if (!cmd || !cmd.trim()) return;
+    // 空回车也要发给 shell：脚本「按回车继续」、交互菜单确认都靠它。
+    if (!cmd || !cmd.trim()) { sendBinary(new TextEncoder().encode('\r')); return; }
     if (isDangerous(cmd)) {
       showModal(
         '危险命令确认',

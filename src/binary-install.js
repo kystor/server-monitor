@@ -26,7 +26,7 @@ async function releaseText(url, limit) {
 export async function latestRelease(env) {
   const releases = releaseRepo(env);
   const manifest = JSON.parse(await releaseText(releases + '/latest/download/manifest.json', 32768));
-  if (manifest.format !== 1 || !/^[a-f0-9]{40}$/.test(manifest.version)
+  if (manifest.format !== 1 || !(/^[a-f0-9]{40}$/.test(manifest.version) || /^V\d+\.\d+(\.\d+)?$/.test(manifest.version))
       || manifest.base_url !== releases + '/download/agent-' + manifest.version) {
     throw new Error('最新 Release 清单不兼容，请发布配套安装文件');
   }
@@ -62,5 +62,5 @@ export async function installCommand(origin, config, action = 'install') {
     + 'if [ "${#digest}" -ne 64 ] || ! printf \'%s  %s\\n\' "$digest" "$d/install.sh" | sha256sum -c - >/dev/null 2>&1; then printf \'  × 安装脚本校验失败，已停止执行。\\n\' >&2; exit 1; fi; '
     + 'if ! printf %s ' + quote(input) + ' | base64 -d | gzip -d > "$d/config.json"; then printf \'  × 节点配置解码失败，已停止执行。\\n\' >&2; exit 1; fi; '
     + 'printf \'  ✓ 校验通过，开始安装最新正式版；安装期间终端可能重连。\\n\'; '
-    + 'sh "$d/install.sh"' + (action === 'uninstall' ? ' --uninstall' : '') + ' < "$d/config.json"');
+    + 'CFMON_DETACH=1 sh "$d/install.sh"' + (action === 'uninstall' ? ' --uninstall' : '') + ' < "$d/config.json"');
 }

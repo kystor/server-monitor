@@ -41,6 +41,12 @@ export async function deriveAgentToken(env, nodeId, epoch = 0) {
   return b64urlEncodeBytes(bytes);
 }
 
+// 长期安装令牌：节点专属、可反复使用；后台重新生成（epoch+1）后旧令牌失效。
+export async function deriveInstallToken(env, nodeId, epoch = 0) {
+  const bytes = await hmacBytes(env.API_SECRET, `install.v1:${nodeId}:${Number(epoch) || 0}`);
+  return b64urlEncodeBytes(bytes).slice(0, 32);
+}
+
 export function safeEqual(a, b) {
   const left = String(a || '');
   const right = String(b || '');
