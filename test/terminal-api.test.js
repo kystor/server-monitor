@@ -68,7 +68,7 @@ test('认证初始化失败记录安全诊断并保留通用503响应', async ()
 });
 
 test('探针升级清单仅接受节点通信密钥并返回配套的最新正式版脚本', async () => {
-  const version = 'a'.repeat(40);
+  const version = 'V0.1';
   const sha256 = Buffer.from(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(releaseScript))).toString('hex');
   const manifest = { version, installer: { name: 'install.sh', sha256 } };
   const h = harness({ manifest });
@@ -77,7 +77,9 @@ test('探针升级清单仅接受节点通信密钥并返回配套的最新正�
   const response = await h.request('/agent/upgrade-manifest', { id: 'node', secret: 'test-password' });
   assert.equal(response.status, 200);
   const data = await response.json();
-  assert.equal(data.version, version);
+  assert.equal(data.version, sha256.slice(0, 40)); // 旧版探针只接受 40 位版本标识
+  const modern = await (await h.request('/agent/upgrade-manifest', { id: 'node', secret: 'test-password', version: 'V0.1' })).json();
+  assert.equal(modern.version, version);
   assert.equal(data.installer, releaseScript);
   assert.equal(data.sha256, sha256);
   assert.equal(response.headers.get('cache-control'), 'no-store');

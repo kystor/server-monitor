@@ -29,7 +29,7 @@ func runUpgrade(configPath string) error {
 	if err != nil {
 		return err
 	}
-	requestBody, err := json.Marshal(map[string]string{"id": c.NodeID, "secret": c.Secret})
+	requestBody, err := json.Marshal(map[string]string{"id": c.NodeID, "secret": c.Secret, "version": version})
 	if err != nil {
 		return err
 	}
