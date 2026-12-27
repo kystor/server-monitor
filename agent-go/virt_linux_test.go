@@ -33,8 +33,8 @@ func TestDetectVirt(t *testing.T) {
 		{"物理机", map[string]string{"/sys/class/dmi/id/sys_vendor": "Dell Inc.", "/proc/cpuinfo": "flags: fpu"}, "Bare Metal"},
 		{"nat kvm不误判容器", map[string]string{
 			"/sys/class/dmi/id/sys_vendor": "QEMU",
-			"/proc/1/cgroup":              "0::/init.scope",
-			"/proc/self/mountinfo":        "1 0 8:1 / / rw - ext4 /dev/vda1 rw\n2 0 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup rw",
+			"/proc/1/cgroup":               "0::/init.scope",
+			"/proc/self/mountinfo":         "1 0 8:1 / / rw - ext4 /dev/vda1 rw\n2 0 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup rw",
 		}, "KVM"},
 		{"未知", map[string]string{}, "Unknown"},
 		{"嵌套docker优先", map[string]string{"/.dockerenv": "", "/sys/class/dmi/id/sys_vendor": "QEMU"}, "Docker"},
