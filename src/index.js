@@ -1128,7 +1128,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     // ==========================================
     if (request.method === 'GET' && url.pathname === sys.admin_path) {
       if (!(await checkAuth())) return authResponse(sys.admin_title);
-      const { results } = await env.DB.prepare('SELECT id, name, last_updated, server_group, price, expire_date, bandwidth, traffic_limit, agent_os, is_hidden, reset_day, term_epoch, term_version FROM servers').all();
+      const { results } = await env.DB.prepare('SELECT id, name, last_updated, server_group, price, expire_date, bandwidth, traffic_limit, agent_os, is_hidden, reset_day, term_epoch, term_version, disk_quota_gb, install_epoch FROM servers').all();
       const now = Date.now();
       const offlineThresMs = effectiveOfflineMs(sys);
       
