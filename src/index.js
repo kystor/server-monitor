@@ -1,6 +1,6 @@
 import { terminalAssetResponse } from './terminal-assets.js';
 import { trafficUpdate } from './traffic.js';
-import { UI_STYLES, UI_CLIENT_JS, navigationHtml, escapeHtml } from './ui.js';
+import { UI_STYLES, UI_CLIENT_JS, navigationHtml, topbarHtml, flagHtml, escapeHtml } from './ui.js';
 import { loadIdentity, authenticate, changeLogin, loginCookie } from './identity.js';
 import { loginPageHtml } from './login-page.js';
 import {
@@ -257,7 +257,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     const clientIp = request.headers.get('CF-Connecting-IP') || '';
     const isUpgrade = (request.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (request.method === 'GET' && url.pathname === '/login') {
-      return new Response(loginPageHtml(url.searchParams.get('next') || sys.admin_path), {
+      return new Response(loginPageHtml(url.searchParams.get('next') || sys.admin_path, sys.theme), {
         headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' },
       });
     }
@@ -1157,26 +1157,22 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           
           trs += `
             <tr>
-              <td data-label="节点">${s.name} ${hiddenBadge}</td>
+              <td data-label="节点" title="${escapeHtml(s.name)}">${s.name} ${hiddenBadge}</td>
               <td data-label="分组">${s.server_group || '默认分组'}</td>
-              <td data-label="系统"><span style="background:#e2e8f0; color:#475569; padding:2px 6px; border-radius:4px; font-size:12px;">${osLabel}</span></td>
+              <td data-label="系统"><span class="badge">${osLabel}</span></td>
               <td data-label="状态">${status}</td>
               <td>
-                <div style="display:flex; flex-direction:column; gap:6px;">
-                  <div class="install-actions">
+                <div class="node-actions">
                     <input type="hidden" id="cmd-${s.id}" value='${escapeHtml(cmds.linuxCmd)}'>
                     <input type="hidden" id="short-${s.id}" value='${escapeHtml(cmds.shortCmd || '')}'>
                     <input type="hidden" id="win-cmd-${s.id}" value='${escapeHtml(cmds.windowsCmd)}'>
                     <input type="hidden" id="uncmd-${s.id}" value='${escapeHtml(cmds.linuxUnCmd)}'>
                     <input type="hidden" id="win-uncmd-${s.id}" value='${escapeHtml(cmds.windowsUnCmd)}'>
-                    <button onclick="openInstallModal('${s.id}', false)" class="btn btn-green" style="white-space:nowrap;">安装探针</button>
-                    <button onclick="openInstallModal('${s.id}', true)" class="btn btn-gray" style="white-space:nowrap;">卸载探针</button>
-                  </div>
-                  <div class="node-actions">
-                    <button onclick="openTerminal('${s.id}')" class="btn btn-blue" style="white-space:nowrap;" ${String(sys.terminal_enabled) === 'true' && s.agent_os !== 'windows' ? '' : 'disabled title="请先在系统设置开启网页终端，Windows 节点不支持"'}>终端</button>
-                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}', '${s.disk_quota_gb||''}')" class="btn btn-blue" style="white-space:nowrap;">编辑信息</button>
-                    <button onclick="deleteServer('${s.id}')" class="btn btn-red" style="white-space:nowrap;">删除节点</button>
-                  </div>
+                    <button onclick="openInstallModal('${s.id}', false)" class="btn action-btn action-install" title="复制安装命令"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>安装探针</button>
+                    <button onclick="openInstallModal('${s.id}', true)" class="btn action-btn" title="复制卸载命令"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0 4 4m-4-4L8 7"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>卸载探针</button>
+                    <button onclick="openTerminal('${s.id}')" class="btn action-btn action-main" ${String(sys.terminal_enabled) === 'true' && s.agent_os !== 'windows' ? '' : 'disabled title="请先在系统设置开启网页终端，Windows 节点不支持"'}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5M12 19h7"/></svg>终端</button>
+                    <button onclick="openEditModal('${s.id}', '${s.name}', '${s.server_group||''}', '${s.price||''}', '${s.expire_date||''}', '${s.bandwidth||''}', '${s.traffic_limit||''}', '${s.is_hidden||'false'}', '${s.reset_day||'1'}', '${s.disk_quota_gb||''}')" class="btn action-btn action-main"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5Z"/></svg>编辑信息</button>
+                    <button onclick="deleteServer('${s.id}', this)" class="btn action-btn action-delete"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg>删除节点</button>
                 </div>
               </td>
             </tr>
@@ -1239,6 +1235,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
                   ${themeSelectOptions}
                 </select>
               </div>
+              <p class="form-hint setting-notice">自定义注入建议只覆盖主题变量（如 <code>--ui-bg</code>、<code>--ui-surface</code>、<code>--ui-text</code>、<code>--ui-accent</code>），不要改布局结构，升级后更不易错位；自定义 &lt;head&gt; / 底部 Script 仍可执行任意代码，请只填写自己信任的内容。</p>
               <div class="form-group" id="custom_css_group" style="display: ${currentThemeObj.has_custom_css || sys.theme === 'theme6' ? 'flex' : 'none'};">
                 <label>‍ 自定义 CSS 代码</label>
                 <textarea id="cfg_custom_css" rows="5" placeholder="body.theme6 { background: #000; } ...">${sys.custom_css || ''}</textarea>
@@ -1399,10 +1396,12 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
           </div>
         </div>
         <div id="editModal" class="modal">
-          <div class="modal-content">
-            <h3 style="margin-top:0;">编辑服务器信息</h3><p id="edit-feedback" class="inline-feedback" role="status" hidden></p>
+          <div class="modal-content modal-edit">
+            <div class="modal-head"><h3>编辑服务器信息</h3><button type="button" class="modal-close" data-modal-close onclick="closeModal()" aria-label="关闭编辑弹窗" title="关闭">&times;</button></div>
+            <div class="modal-body">
+            <p id="edit-feedback" class="inline-feedback" role="status" hidden></p>
             <input type="hidden" id="editId">
-            <label for="editName">节点名称</label> <input type="text" id="editName" placeholder="如：香港 CN2">
+            <label for="editName">节点名称</label> <input type="text" id="editName" placeholder="如：香港 CN2" autofocus>
             <label for="editHidden">前台可见性</label> <select id="editHidden" style="background:var(--ui-surface);">
               <option value="false">显示 (默认)</option>
               <option value="true">隐藏 (不在前台大盘展示)</option>
@@ -1415,10 +1414,11 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             <label for="editBandwidth">带宽 (前端徽章)</label> <input type="text" id="editBandwidth" placeholder="如：1Gbps 或 200Mbps">
             <label for="editTraffic">流量总量 (前端徽章)</label> <input type="text" id="editTraffic" placeholder="如：1TB/月">
             <label for="editDiskQuota">分配硬盘容量 GB（容器配额，留空自动识别；保存后前端立即生效）</label> <input type="number" id="editDiskQuota" placeholder="如：10" min="0" step="0.1">
-            <div style="text-align: right; margin-top: 10px;">
-              <button onclick="closeModal()" class="ui-button">取消</button>
-              <button id="btn-save-edit" onclick="saveEdit()" class="btn btn-blue" style="padding: 8px 15px;">保存更改</button>
-             </div>
+            </div>
+            <div class="modal-foot">
+              <button type="button" data-modal-close onclick="closeModal()" class="ui-button">取消</button>
+              <button type="button" id="btn-save-edit" onclick="saveEdit()" class="btn btn-blue" style="padding: 8px 15px;">保存更改</button>
+            </div>
           </div>
         </div>
         
@@ -1542,8 +1542,11 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
             if (!name) { field.setCustomValidity('请输入节点名称'); field.reportValidity(); return; }
             if (await adminRequest({ action: 'add', name }, document.getElementById('btn-add-server'))) location.reload();
           }
-          async function deleteServer(id) {
-            if (!confirm('确定要删除这个节点吗？')) return;
+          async function deleteServer(id, button) {
+            const row = button && button.closest ? button.closest('tr') : null;
+            const cell = row ? row.querySelector('td[data-label="节点"]') : null;
+            const name = cell ? (cell.getAttribute('title') || cell.textContent.trim()) : '';
+            if (!confirm(name ? '确定要删除节点「' + name + '」吗？此操作不可恢复。' : '确定要删除这个节点吗？')) return;
             if (await adminRequest({ action: 'delete', id })) location.reload();
           }
           function openInstallModal(id, uninstall) {
@@ -2168,11 +2171,24 @@ Invoke-Expression $script
         const server = applyDiskQuota(await env.DB.prepare('SELECT * FROM servers WHERE id = ?').bind(idParam).first());
         if (!server || server.is_hidden === 'true') return new Response('Server Not Found', { status: 404 });
         
-        const cCode = (server.country || 'xx').toLowerCase();
-        const flagCode = cCode === 'tw' ? 'cn' : cCode;
-        const flagHtml = flagCode !== 'xx' ? `<img src="https://flagcdn.com/24x18/${flagCode}.png" alt="${flagCode}" style="vertical-align: middle; margin-right: 8px; border-radius: 3px;">` : '🏳️';
+        const detailFlagHtml = flagHtml(server.country);
+        // 价格/剩余价值/到期信息只在详情页展示（卡片已移除），复用列表计算的金额。
+        const listedServer = (results || []).find(item => String(item.id) === String(server.id));
+        const detailAmount = listedServer?._amount || 0;
+        const detailRemValue = listedServer?._remValue || 0;
+        let detailExpireText = '永久';
+        if (server.expire_date) {
+          const expTime = new Date(server.expire_date).getTime();
+          if (!isNaN(expTime)) detailExpireText = expTime > Date.now() ? Math.ceil((expTime - Date.now()) / 86400000) + ' 天' : '已过期';
+        }
+        const assetFactsHtml = [
+          sys.show_price === 'true' ? `<div><div class="stat-label">价格</div><div class="stat-val">${escapeHtml(server.price || '免费')}</div></div>` : '',
+          sys.show_price === 'true' && detailAmount > 0 ? `<div><div class="stat-label">剩余价值</div><div class="stat-val">${detailRemValue.toFixed(2)}${escapeHtml(sys.asset_currency || '元')}</div></div>` : '',
+          sys.show_expire === 'true' ? `<div><div class="stat-label">到期日期</div><div class="stat-val">${escapeHtml(server.expire_date || '永久')}</div></div>` : '',
+          sys.show_expire === 'true' ? `<div><div class="stat-label">剩余天数</div><div class="stat-val">${detailExpireText}</div></div>` : '',
+        ].join('');
         const isOnline = (Date.now() - server.last_updated) < offlineThresMs;
-        const statusHtml = isOnline ? '<span style="background:#10b981; color:white; padding:2px 8px; border-radius:12px; font-size:12px; font-weight:bold;">在线</span>' : '<span style="background:#ef4444; color:white; padding:2px 8px; border-radius:12px; font-size:12px; font-weight:bold;">离线</span>';
+        const statusHtml = isOnline ? '<span class="status-label">在线</span>' : '<span class="status-label offline">离线</span>';
         const dSwapUsedBytes = parseFloat(server.swap_used || 0) * 1048576;
         const dSwapTotalBytes = parseFloat(server.swap_total || 0) * 1048576;
         const dDiskUsedBytes = parseFloat(server.disk_used || 0) * 1048576;
@@ -2189,15 +2205,15 @@ Invoke-Expression $script
         </head>
         <body class="${sys.theme || 'theme1'}">
           <script>window.__NUM_ANIM__ = ${sys.num_anim !== 'false'};</script>
-          ${navigationHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
-          <main class="workspace" id="workspace"><div class="container">
+          ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
+          <main class="workspace-top" id="workspace"><div class="container">
             <div style="margin-bottom: 20px;">
               <a href="/" style="color: #3b82f6; text-decoration: none; font-weight: bold; font-size: 16px; display:inline-flex; align-items:center;">← 返回大盘</a>
             </div>
             
             <div class="header-card" style="padding: 25px; border-radius: 12px; margin-bottom: 20px;">
-              <div style="font-size: 24px; font-weight: bold; margin-bottom: 20px; display: flex; align-items: center;">
-                ${flagHtml} ${server.name} ${statusHtml}
+              <div class="detail-title" title="${escapeHtml(server.name)}">
+                ${detailFlagHtml} <span class="detail-title-text">${server.name}</span> ${statusHtml}
               </div>
               <div class="detail-facts">
                 <div><div class="stat-label">运行时间</div><div class="stat-val" id="d-uptime">${server.uptime || '-'}</div></div>
@@ -2208,6 +2224,7 @@ Invoke-Expression $script
                 <div><div class="stat-label">上传 / 下载</div><div class="stat-val"><span data-tk="d:tx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${parseFloat(server.net_tx || 0)}">${formatBytes(server.net_tx)}</span> / <span data-tk="d:rx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${parseFloat(server.net_rx || 0)}">${formatBytes(server.net_rx)}</span></div></div>
                 <div><div class="stat-label">启动时间</div><div class="stat-val" id="d-boot">${server.boot_time || '-'}</div></div>
                 <div><div class="stat-label">CPU</div><div class="stat-val" id="d-cpuinfo">${server.cpu_info || '-'}</div></div>
+                ${assetFactsHtml}
               </div>
             </div>
 
@@ -2217,7 +2234,7 @@ Invoke-Expression $script
                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                    <span class="card-title" style="font-weight:bold;">CPU</span><span id="txt-cpu" class="stat-val" style="font-weight:bold;"><span data-tk="d:cpu" data-tk-kind="pct" data-tk-dec="2" data-tk-val="${parseFloat(server.cpu || 0)}">${server.cpu || '0'}</span>%</span>
                  </div>
-                 <div style="height: 180px;"><canvas id="chart-cpu" role="img" aria-label="CPU 使用率历史">CPU 使用率历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-cpu" role="img" aria-label="CPU 使用率历史">CPU 使用率历史，当前值见上方指标。</canvas></div>
               </div>
               
               <div class="chart-card" style="padding: 20px; border-radius: 12px; position: relative;">
@@ -2225,45 +2242,45 @@ Invoke-Expression $script
                    <span class="card-title" style="font-weight:bold;">内存</span><span id="txt-ram" class="stat-val" style="font-weight:bold;"><span data-tk="d:ram" data-tk-kind="pct" data-tk-dec="2" data-tk-val="${parseFloat(server.ram || 0)}">${server.ram || '0'}</span>%</span>
                  </div>
                  <div style="font-size: 12px; color: #888; position: absolute; top: 45px; left: 20px;">Swap: <span data-tk="d:swapused" data-tk-kind="bytes" data-tk-val="${dSwapUsedBytes}">${formatBytes(server.swap_used * 1048576)}</span> / <span data-tk="d:swaptotal" data-tk-kind="bytes" data-tk-val="${dSwapTotalBytes}">${formatBytes(server.swap_total * 1048576)}</span></div>
-                 <div style="height: 180px;"><canvas id="chart-ram" role="img" aria-label="内存使用率历史">内存使用率历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-ram" role="img" aria-label="内存使用率历史">内存使用率历史，当前值见上方指标。</canvas></div>
               </div>
 
               <div class="chart-card" style="padding: 20px; border-radius: 12px; position: relative;">
-                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                    <span class="card-title" style="font-weight:bold;">磁盘</span><span id="txt-disk" class="stat-val" style="font-weight:bold;"><span data-tk="d:disk" data-tk-kind="pct" data-tk-dec="0" data-tk-val="${parseFloat(server.disk || 0)}">${server.disk || '0'}</span>%</span>
                  </div>
-                 <div class="stat-bar-full" style="height: 24px; border-radius: 12px; background: rgba(150,150,150,0.1); border: 1px solid rgba(150,150,150,0.2); overflow: hidden;">
-                    <div id="bar-disk" data-tk-bar="d:disk" data-tk-kind="pct" data-tk-val="${parseFloat(server.disk || 0)}" style="height: 100%; border-radius: 12px; background: #3b82f6; width: ${parseFloat(server.disk || 0)}%;"></div>
+                 <div class="stat-bar-full">
+                    <div id="bar-disk" class="${parseFloat(server.disk || 0) >= 90 ? 'bar-bad' : parseFloat(server.disk || 0) >= 70 ? 'bar-warn' : 'bar-good'}" data-tk-bar="d:disk" data-tk-kind="pct" data-tk-val="${parseFloat(server.disk || 0)}" style="width: ${parseFloat(server.disk || 0)}%;"></div>
                  </div>
-                 <div style="text-align: right; font-size: 13px; color: #888; margin-top: 15px;" id="txt-disk-detail"><span data-tk="d:diskused" data-tk-kind="bytes" data-tk-val="${dDiskUsedBytes}">${formatBytes((server.disk_used || 0) * 1048576)}</span> / <span data-tk="d:disktotal" data-tk-kind="bytes" data-tk-val="${dDiskTotalBytes}">${formatBytes((server.disk_total || 0) * 1048576)}</span></div>
+                 <div style="text-align: right; font-size: 13px; color: var(--ui-muted); margin-top: 8px;" id="txt-disk-detail"><span data-tk="d:diskused" data-tk-kind="bytes" data-tk-val="${dDiskUsedBytes}">${formatBytes((server.disk_used || 0) * 1048576)}</span> / <span data-tk="d:disktotal" data-tk-kind="bytes" data-tk-val="${dDiskTotalBytes}">${formatBytes((server.disk_total || 0) * 1048576)}</span></div>
               </div>
 
               <div class="chart-card" style="padding: 20px; border-radius: 12px; position: relative;">
                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                    <span class="card-title" style="font-weight:bold;">进程数</span><span id="txt-proc" class="stat-val" style="font-weight:bold;"><span data-tk="d:proc" data-tk-kind="int" data-tk-val="${parseFloat(server.processes || 0)}">${server.processes || '0'}</span></span>
                  </div>
-                 <div style="height: 180px;"><canvas id="chart-proc" role="img" aria-label="进程数量历史">进程数量历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-proc" role="img" aria-label="进程数量历史">进程数量历史，当前值见上方指标。</canvas></div>
               </div>
 
               <div class="chart-card" style="padding: 20px; border-radius: 12px; position: relative;">
                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                    <span class="card-title" style="font-weight:bold;">网络速度</span><span class="stat-val" style="font-weight:bold;"><span style="color:#10b981;">↓</span> <span id="txt-net-in" data-tk="d:nin" data-tk-kind="bps" data-tk-val="${parseFloat(server.net_in_speed || 0)}">${formatBytes(server.net_in_speed || 0)}/s</span> | <span style="color:#3b82f6;">↑</span> <span id="txt-net-out" data-tk="d:nout" data-tk-kind="bps" data-tk-val="${parseFloat(server.net_out_speed || 0)}">${formatBytes(server.net_out_speed || 0)}/s</span></span>
                  </div>
-                 <div style="height: 180px;"><canvas id="chart-net" role="img" aria-label="上传和下载速度历史">上传和下载速度历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-net" role="img" aria-label="上传和下载速度历史">上传和下载速度历史，当前值见上方指标。</canvas></div>
               </div>
 
               <div class="chart-card" style="padding: 20px; border-radius: 12px; position: relative;">
                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                    <span class="card-title" style="font-weight:bold;">TCP / UDP</span><span class="stat-val" style="font-weight:bold;">TCP <span id="txt-tcp" data-tk="d:tcp" data-tk-kind="int" data-tk-val="${parseFloat(server.tcp_conn || 0)}">${server.tcp_conn || '0'}</span> | UDP <span id="txt-udp" data-tk="d:udp" data-tk-kind="int" data-tk-val="${parseFloat(server.udp_conn || 0)}">${server.udp_conn || '0'}</span></span>
                  </div>
-                 <div style="height: 180px;"><canvas id="chart-conn" role="img" aria-label="TCP 与 UDP 连接历史">TCP 与 UDP 连接历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-conn" role="img" aria-label="TCP 与 UDP 连接历史">TCP 与 UDP 连接历史，当前值见上方指标。</canvas></div>
               </div>
 
               <div class="chart-card chart-full" style="padding: 20px; border-radius: 12px; position: relative; grid-column: 1 / -1;">
                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                    <span class="card-title" style="font-weight:bold;">三网延迟 (ms)</span>
                  </div>
-                 <div style="height: 250px;"><canvas id="chart-ping" role="img" aria-label="各运营商延迟历史">各运营商延迟历史，当前值见上方指标。</canvas></div>
+                 <div class="chart-box chart-box-tall"><div class="chart-fallback" aria-hidden="true"></div><canvas id="chart-ping" role="img" aria-label="各运营商延迟历史">各运营商延迟历史，当前值见上方指标。</canvas></div>
               </div>
             </div>
             
@@ -2354,13 +2371,17 @@ Invoke-Expression $script
             }
 
             document.addEventListener('DOMContentLoaded', () => {
-               if (!window.Chart) { document.getElementById('chart-status').textContent = '图表资源加载失败，请刷新页面；当前指标仍可查看。'; return; }
-               charts.cpu = initChart('chart-cpu', 'CPU (%)', null, 'rgba(59, 130, 246, 1)');
-               charts.ram = initChart('chart-ram', '内存 (%)', null, 'rgba(16, 185, 129, 1)');
-               charts.proc = initChart('chart-proc', '进程数', null, 'rgba(139, 92, 246, 1)');
-               charts.net = initChart('chart-net', '下载', '上传', 'rgba(16, 185, 129, 1)', 'rgba(59, 130, 246, 1)', true);
-               charts.conn = initChart('chart-conn', 'TCP', 'UDP', 'rgba(245, 158, 11, 1)', 'rgba(236, 72, 153, 1)');
-               charts.ping = initPingChart();
+               if (!window.Chart) {
+                 document.body.classList.add('chart-failed');
+                 document.getElementById('chart-status').textContent = '图表资源加载失败，已收起图表区；当前指标每 4 秒刷新。';
+               } else {
+                 charts.cpu = initChart('chart-cpu', 'CPU (%)', null, 'rgba(59, 130, 246, 1)');
+                 charts.ram = initChart('chart-ram', '内存 (%)', null, 'rgba(16, 185, 129, 1)');
+                 charts.proc = initChart('chart-proc', '进程数', null, 'rgba(139, 92, 246, 1)');
+                 charts.net = initChart('chart-net', '下载', '上传', 'rgba(16, 185, 129, 1)', 'rgba(59, 130, 246, 1)', true);
+                 charts.conn = initChart('chart-conn', 'TCP', 'UDP', 'rgba(245, 158, 11, 1)', 'rgba(236, 72, 153, 1)');
+                 charts.ping = initPingChart();
+               }
                if (window.NumTicker) window.NumTicker.sync(document);
                fetchData(); setInterval(fetchData, 4000);
             });
@@ -2370,7 +2391,7 @@ Invoke-Expression $script
                   const res = await fetch('/api/server?id=' + serverId);
                   if (!res.ok) throw new Error('数据读取失败');
                   const data = await res.json();
-                  document.getElementById('chart-status').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 每 4 秒刷新';
+                  document.getElementById('chart-status').textContent = document.body.classList.contains('chart-failed') ? '图表资源加载失败，已收起图表区；当前指标每 4 秒刷新。' : '已更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 每 4 秒刷新';
                   
                   document.getElementById('d-uptime').innerText = data.uptime;
                   document.getElementById('d-os').innerText = data.os;
@@ -2395,7 +2416,7 @@ Invoke-Expression $script
                   setTk('d:tcp', data.tcp_conn);
                   setTk('d:udp', data.udp_conn);
                   const barDisk = document.getElementById('bar-disk');
-                  if (barDisk) barDisk.style.background = parseFloat(data.disk) > 80 ? '#ef4444' : '#3b82f6';
+                  if (barDisk) barDisk.className = parseFloat(data.disk) >= 90 ? 'bar-bad' : parseFloat(data.disk) >= 70 ? 'bar-warn' : 'bar-good';
                   if (window.NumTicker) window.NumTicker.sync(document);
 
                   let history = { time: [], cpu: [], ram: [], proc: [], net_in: [], net_out: [], tcp: [], udp: [], ping_ct: [], ping_cu: [], ping_cm: [], ping_bd: [] };
@@ -2414,6 +2435,7 @@ Invoke-Expression $script
             }
 
             function updateChart(chart, labels, datasetsData) {
+               if (!chart) return;
                chart.data.labels = labels;
                datasetsData.forEach((data, i) => { if (chart.data.datasets[i]) chart.data.datasets[i].data = data; });
                chart.update();
@@ -2513,16 +2535,19 @@ Invoke-Expression $script
       let rankHtmlServer = `<span id="ajax-rank-server" style="font-size:12px;color:#f59e0b;font-weight:bold;margin-left:5px;" title="全网排名">(加载排名...)</span>`;
       let rankHtmlAsset = `<span id="ajax-rank-asset" style="font-size:12px;color:#f59e0b;font-weight:bold;margin-left:5px;" title="全网排名">(加载排名...)</span>`;
 
+      const regionNames = {HK:'香港',SG:'新加坡',US:'美国',JP:'日本',CN:'中国',TW:'台湾',KR:'韩国',DE:'德国',GB:'英国',NL:'荷兰',FR:'法国',CA:'加拿大',AU:'澳大利亚',IN:'印度',BR:'巴西',RU:'俄罗斯',ZA:'南非',IT:'意大利',SE:'瑞典',CH:'瑞士',ES:'西班牙',PL:'波兰',FI:'芬兰',NO:'挪威',DK:'丹麦',IE:'爱尔兰',AT:'奥地利',TR:'土耳其',AE:'阿联酋',MY:'马来西亚',TH:'泰国',VN:'越南',PH:'菲律宾',ID:'印度尼西亚'};
+      const regionLabel = code => regionNames[String(code).toUpperCase()] || '';
       let filterTagsHtml = `<button type="button" class="filter-tag" data-code="all" onclick="setFilter('all')">全部 <span data-tk="g:servers" data-tk-kind="int" data-tk-val="${visibleServersCount}">${visibleServersCount}</span></button>`;
       for (const [code, count] of Object.entries(countryStats)) {
           const lowerCode = code.toLowerCase();
           const flagCode = lowerCode === 'tw' ? 'cn' : lowerCode; // 仅替换旗帜图片为五星红旗
-          filterTagsHtml += `<button type="button" class="filter-tag" data-code="${lowerCode}" onclick="setFilter('${lowerCode}')"><img src="https://flagcdn.com/16x12/${flagCode}.png" alt="${code}"> ${code} ${count}</button>`;
+          filterTagsHtml += `<button type="button" class="filter-tag" data-code="${lowerCode}" onclick="setFilter('${lowerCode}')" title="${escapeHtml(code)}">${flagHtml(code, true)}${regionLabel(code) ? ' ' + regionLabel(code) : ''} ${count}</button>`;
       }
 
       let cardContentHtml = ''; let tableBodyHtml = '';
       const pingValue = (value, online) => { const n = Number(value); return !online ? '离线' : value == null || value === '' || !Number.isFinite(n) || n < 0 ? '未上报' : n === 0 ? '超时' : n + ' ms'; };
-      const getColor = (ping) => { const p = Number(ping); if (!Number.isFinite(p) || p <= 0) return 'var(--ui-muted)'; if (p < 100) return 'var(--ui-good)'; if (p < 200) return '#9b6500'; return 'var(--ui-bad)'; };
+      const pingClass = (ping) => { const p = Number(ping); if (!Number.isFinite(p) || p < 0) return 'ping-muted'; if (p === 0 || p > 300) return 'ping-bad'; if (p >= 150) return 'ping-warn'; return 'ping-good'; };
+      const barClass = (pct) => { const n = parseFloat(pct) || 0; return n >= 90 ? 'bar-bad' : n >= 70 ? 'bar-warn' : 'bar-good'; };
 
       if (Object.keys(groups).length === 0) {
         cardContentHtml = '<div class="empty-state"><strong>暂无公开节点</strong>添加探针并完成首次上报后，节点会显示在这里。</div>';
@@ -2540,31 +2565,16 @@ Invoke-Expression $script
             const netOutSpeedRaw = parseFloat(server.net_out_speed) || 0;
             
             const cCode = (server.country || 'xx').toLowerCase();
-            const flagCode = cCode === 'tw' ? 'cn' : cCode;
-            const flagHtml = flagCode !== 'xx' ? `<img src="https://flagcdn.com/24x18/${flagCode}.png" alt="${flagCode}" style="vertical-align: sub; margin-right: 5px; border-radius: 2px;">` : '🏳️';
-            
+            const cardFlagHtml = flagHtml(server.country);
+
+            // 价格/剩余价值/到期只在详情页展示，卡片不再显示。
             let metaHtml = '';
-            if (sys.show_price === 'true') {
-              let priceHtml = `价格: ${server.price || '免费'}`;
-              if (server._amount > 0) priceHtml += ` <span style="color:#8b5cf6;font-weight:600;margin-left:8px;">剩余价值: ${server._remValue.toFixed(2)}${sys.asset_currency || '元'}</span>`;
-              metaHtml += `<div class="card-meta" style="margin-top:8px;">${priceHtml}</div>`;
-            }
-            if (sys.show_expire === 'true') {
-              let expireText = '永久';
-              if (server.expire_date) {
-                const expTime = new Date(server.expire_date).getTime();
-                if (!isNaN(expTime)) {
-                  const diff = expTime - now; expireText = diff > 0 ? Math.ceil(diff / (1000 * 3600 * 24)) + ' 天' : '已过期';
-                }
-              }
-              metaHtml += `<div class="card-meta" style="${sys.show_price !== 'true' ? 'margin-top:8px;' : ''}">剩余天数: ${expireText}</div>`;
-            }
 
             const rx_val_str = formatBytes(sys.auto_reset_traffic === 'true' ? parseFloat(server.monthly_rx || 0) : parseFloat(server.net_rx || 0));
             const tx_val_str = formatBytes(sys.auto_reset_traffic === 'true' ? parseFloat(server.monthly_tx || 0) : parseFloat(server.net_tx || 0));
             const rxBytes = parseFloat(sys.auto_reset_traffic === 'true' ? (server.monthly_rx || 0) : (server.net_rx || 0)) || 0;
             const txBytes = parseFloat(sys.auto_reset_traffic === 'true' ? (server.monthly_tx || 0) : (server.net_tx || 0)) || 0;
-            metaHtml += `<div class="card-meta" style="${sys.show_price !== 'true' && sys.show_expire !== 'true' ? 'margin-top:8px;' : ''}">流量: <span style="color:#10b981">↓</span> <span data-tk="c:${server.id}:rx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${rxBytes}">${rx_val_str}</span> | <span style="color:#3b82f6">↑</span> <span data-tk="c:${server.id}:tx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${txBytes}">${tx_val_str}</span></div>`;
+            metaHtml += `<div class="card-meta" style="margin-top:8px;">流量: <span style="color:#10b981">↓</span> <span data-tk="c:${server.id}:rx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${rxBytes}">${rx_val_str}</span> | <span style="color:#3b82f6">↑</span> <span data-tk="c:${server.id}:tx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${txBytes}">${tx_val_str}</span></div>`;
             
             const diffSec = Math.round((now - server.last_updated) / 1000);
             let upTimeFormat = (server.uptime || '-').replace('days', '天').replace('day', '天');
@@ -2576,7 +2586,7 @@ Invoke-Expression $script
             if (server.ip_v4 === '1') badgesHtml += `<span class="badge badge-v4">IPv4</span>`;
             if (server.ip_v6 === '1') badgesHtml += `<span class="badge badge-v6">IPv6</span>`;
 
-            const pingHtml = '<div class="ping-box"><span class="ping-caption">网络延迟' + (isOnline ? '' : ' · 节点已离线') + '</span>' + [['电信','ping_ct'],['联通','ping_cu'],['移动','ping_cm'],['字节','ping_bd']].map(([label,key]) => `<span>${label}<b style="color:${isOnline ? getColor(server[key]) : 'var(--ui-muted)'}">${pingValue(server[key],isOnline)}</b></span>`).join('') + '</div>';
+            const pingHtml = '<div class="ping-box"><span class="ping-caption">网络延迟' + (isOnline ? '' : ' · 节点已离线') + '</span>' + [['电信','ping_ct'],['联通','ping_cu'],['移动','ping_cm'],['字节','ping_bd']].map(([label,key]) => `<span>${label}<b class="${isOnline ? pingClass(server[key]) : 'ping-muted'}">${pingValue(server[key],isOnline)}</b></span>`).join('') + '</div>';
 
             const ramUsedStr = formatBytes((parseFloat(server.ram_used || 0) * 1048576).toString());
             const ramTotalStr = formatBytes((parseFloat(server.ram_total || 0) * 1048576).toString());
@@ -2595,7 +2605,7 @@ Invoke-Expression $script
                 <div class="card-left">
                   <div class="card-title">
                     <div class="status-dot" style="background:${statusColor};"></div>
-                    ${flagHtml} <span class="card-title-text">${server.name}</span>
+                    ${cardFlagHtml} <span class="card-title-text" title="${escapeHtml(server.name)}">${server.name}</span>
                   </div>
                   <span class="status-label ${isOnline ? '' : 'offline'}">${isOnline ? '在线' : '离线 · 指标为最后一次上报'}</span>
                   ${metaHtml}
@@ -2605,20 +2615,20 @@ Invoke-Expression $script
                 
                 <div class="card-right">
                   <div class="stat-group">
-                    <div class="stat-header"><span>CPU</span><span style="color: ${cpu > 80 ? '#ef4444' : 'inherit'};"><span data-tk="c:${server.id}:cpu" ${tkp}>${cpu}</span>%</span></div>
-                    <div class="stat-bar-full"><div data-tk-bar="c:${server.id}:cpu" ${tkp} style="width:${cpu}%; background: ${cpu > 80 ? '#ef4444' : '#3b82f6'};"></div></div>
+                    <div class="stat-header"><span>CPU</span><span class="${cpu >= 90 ? 'ping-bad' : cpu >= 70 ? 'ping-warn' : ''}"><span data-tk="c:${server.id}:cpu" ${tkp}>${cpu}</span>%</span></div>
+                    <div class="stat-bar-full"><div class="${barClass(cpu)}" data-tk-bar="c:${server.id}:cpu" ${tkp} style="width:${cpu}%;"></div></div>
                     <div class="stat-subtext" title="${server.cpu_info || '-'}">${server.cpu_info || '-'}</div>
                   </div>
                   
                   <div class="stat-group">
-                    <div class="stat-header"><span>内存</span><span style="color: ${ram > 80 ? '#ef4444' : 'inherit'};"><span data-tk="c:${server.id}:ram" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${ram}">${ram}</span>%</span></div>
-                    <div class="stat-bar-full"><div data-tk-bar="c:${server.id}:ram" data-tk-kind="pct" data-tk-val="${ram}" style="width:${ram}%; background: ${ram > 80 ? '#ef4444' : '#10b981'};"></div></div>
+                    <div class="stat-header"><span>内存</span><span class="${ram >= 90 ? 'ping-bad' : ram >= 70 ? 'ping-warn' : ''}"><span data-tk="c:${server.id}:ram" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${ram}">${ram}</span>%</span></div>
+                    <div class="stat-bar-full"><div class="${barClass(ram)}" data-tk-bar="c:${server.id}:ram" data-tk-kind="pct" data-tk-val="${ram}" style="width:${ram}%;"></div></div>
                     <div class="stat-subtext"><span data-tk="c:${server.id}:ramused" data-tk-kind="bytes" data-tk-val="${ramUsedBytes}">${ramUsedStr}</span> / <span data-tk="c:${server.id}:ramtotal" data-tk-kind="bytes" data-tk-val="${ramTotalBytes}">${ramTotalStr}</span></div>
                   </div>
 
                   <div class="stat-group">
-                    <div class="stat-header"><span>存储</span><span style="color: ${disk > 80 ? '#ef4444' : 'inherit'};"><span data-tk="c:${server.id}:disk" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${disk}">${disk}</span>%</span></div>
-                    <div class="stat-bar-full"><div data-tk-bar="c:${server.id}:disk" data-tk-kind="pct" data-tk-val="${disk}" style="width:${disk}%; background: ${disk > 80 ? '#ef4444' : '#10b981'};"></div></div>
+                    <div class="stat-header"><span>存储</span><span class="${disk >= 90 ? 'ping-bad' : disk >= 70 ? 'ping-warn' : ''}"><span data-tk="c:${server.id}:disk" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${disk}">${disk}</span>%</span></div>
+                    <div class="stat-bar-full"><div class="${barClass(disk)}" data-tk-bar="c:${server.id}:disk" data-tk-kind="pct" data-tk-val="${disk}" style="width:${disk}%;"></div></div>
                     <div class="stat-subtext"><span data-tk="c:${server.id}:diskused" data-tk-kind="bytes" data-tk-val="${diskUsedBytes}">${diskUsedStr}</span> / <span data-tk="c:${server.id}:disktotal" data-tk-kind="bytes" data-tk-val="${diskTotalBytes}">${diskTotalStr}</span></div>
                   </div>
                   
@@ -2636,33 +2646,33 @@ Invoke-Expression $script
             `;
 
             tableBodyHtml += `
-              <tr onclick="window.location.href='/?id=${server.id}'" style="cursor:pointer;" data-id="${server.id}" data-country="${cCode}" data-state="${isOnline ? 'online' : 'offline'}" data-search="${escapeHtml(server.name + ' ' + grpName + ' ' + cCode)}">
+              <tr class="${isOnline ? '' : 'row-offline'}" onclick="window.location.href='/?id=${server.id}'" style="cursor:pointer;" data-id="${server.id}" data-country="${cCode}" data-state="${isOnline ? 'online' : 'offline'}" data-search="${escapeHtml(server.name + ' ' + grpName + ' ' + cCode)}" data-sort-state="${isOnline ? 1 : 0}" data-sort-name="${escapeHtml(server.name)}" data-sort-country="${cCode}" data-sort-os="${escapeHtml((server.os || '') + (server.arch || '') + (server.virt || ''))}" data-sort-cpu="${cpu}" data-sort-ram="${ram}" data-sort-disk="${disk}" data-sort-traffic="${rxBytes + txBytes}" data-sort-nin="${netInSpeedRaw}" data-sort-nout="${netOutSpeedRaw}" data-sort-updated="${server.last_updated || 0}">
                 <td style="text-align:center;"><span class="status-label ${isOnline ? '' : 'offline'}"><i class="status-dot" style="background:${statusColor}"></i>${isOnline ? '在线' : '离线'}</span></td>
-                <td><a href="/?id=${server.id}"><b>${server.name}</b></a></td>
-                <td>${flagHtml}</td>
-                <td><span class="os-text">${server.os || '-'} / ${server.arch || '-'} / ${server.virt || '-'}</span></td>
+                <td class="cell-name" title="${escapeHtml(server.name)}"><a href="/?id=${server.id}"><b>${server.name}</b></a></td>
+                <td>${cardFlagHtml}</td>
+                <td class="cell-os" title="${escapeHtml((server.os || '-') + ' / ' + (server.arch || '-') + ' / ' + (server.virt || '-'))}"><span class="os-text">${server.os || '-'} / ${server.arch || '-'} / ${server.virt || '-'}</span></td>
                 <td style="min-width:100px;">
                   <div style="display:flex; align-items:center; gap:8px;">
-                    <div class="stat-bar" style="width:50px; margin:0;"><div data-tk-bar="c:${server.id}:cpu" ${tkp} style="width:${cpu}%; background:#3b82f6;"></div></div>
+                    <div class="stat-bar" style="width:50px; margin:0;"><div class="${barClass(cpu)}" data-tk-bar="c:${server.id}:cpu" ${tkp} style="width:${cpu}%;"></div></div>
                     <span><span data-tk="c:${server.id}:cpu" ${tkp}>${cpu}</span>%</span>
                   </div>
                 </td>
                 <td style="min-width:100px;">
                   <div style="display:flex; align-items:center; gap:8px;">
-                    <div class="stat-bar" style="width:50px; margin:0;"><div data-tk-bar="c:${server.id}:ram" data-tk-kind="pct" data-tk-val="${ram}" style="width:${ram}%; background:#10b981;"></div></div>
+                    <div class="stat-bar" style="width:50px; margin:0;"><div class="${barClass(ram)}" data-tk-bar="c:${server.id}:ram" data-tk-kind="pct" data-tk-val="${ram}" style="width:${ram}%;"></div></div>
                     <span><span data-tk="c:${server.id}:ram" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${ram}">${ram}</span>%</span>
                   </div>
                 </td>
                 <td style="min-width:100px;">
                   <div style="display:flex; align-items:center; gap:8px;">
-                    <div class="stat-bar" style="width:50px; margin:0;"><div data-tk-bar="c:${server.id}:disk" data-tk-kind="pct" data-tk-val="${disk}" style="width:${disk}%; background:#10b981;"></div></div>
+                    <div class="stat-bar" style="width:50px; margin:0;"><div class="${barClass(disk)}" data-tk-bar="c:${server.id}:disk" data-tk-kind="pct" data-tk-val="${disk}" style="width:${disk}%;"></div></div>
                     <span><span data-tk="c:${server.id}:disk" data-tk-kind="pct" data-tk-dec="1" data-tk-val="${disk}">${disk}</span>%</span>
                   </div>
                 </td>
                 <td style="color:#64748b; font-size:12px; white-space: nowrap;"><span data-tk="c:${server.id}:rx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${rxBytes}">${rx_val_str}</span> | <span data-tk="c:${server.id}:tx" data-tk-kind="bytes" data-tk-mode="mono" data-tk-val="${txBytes}">${tx_val_str}</span></td>
                 <td style="white-space: nowrap;"><span data-tk="c:${server.id}:nin" data-tk-kind="bps" data-tk-val="${netInSpeedRaw}">${speedInText}</span></td>
                 <td style="white-space: nowrap;"><span data-tk="c:${server.id}:nout" data-tk-kind="bps" data-tk-val="${netOutSpeedRaw}">${speedOutText}</span></td>
-                <td style="color:#64748b; font-size:12px; white-space: nowrap;"><span data-ago="${server.last_updated}">${Math.round((now - server.last_updated)/1000)} 秒前</span></td>
+                <td style="color:var(--ui-muted); font-size:12px; white-space: nowrap;" title="最后上报：${new Date(server.last_updated).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai'})}"><span data-ago="${server.last_updated}">${Math.round((now - server.last_updated)/1000)} 秒前</span>${isOnline ? '' : '<span class="last-data">最后数据</span>'}</td>
               </tr>
             `;
           }
@@ -2683,8 +2693,8 @@ Invoke-Expression $script
       </head>
       <body class="${sys.theme || 'theme1'}">
         <script>window.__srvNow = ${now}; window.__pageAt = Date.now(); window.__NUM_ANIM__ = ${sys.num_anim !== 'false'};</script>
-        ${navigationHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
-        <main class="workspace" id="workspace"><div class="container" id="app-container">
+        ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
+        <main class="workspace-top" id="workspace"><div class="container" id="app-container">
           
           <div class="header" style="flex-wrap: wrap; gap: 15px;">
             <div><h1>${sys.site_title}</h1><p class="section-caption">掌握节点状态，快速定位资源与网络异常。</p></div>
@@ -2746,7 +2756,7 @@ Invoke-Expression $script
             <div class="table-responsive">
               <table class="custom-table">
                 <thead>
-                  <tr><th>状态</th><th>节点名称</th><th>地区</th><th>系统/架构/虚拟化</th><th>CPU</th><th>内存</th><th>磁盘</th><th>流量(入|出)</th><th>下行</th><th>上行</th><th>更新</th></tr>
+                  <tr><th data-sort="state" title="点击排序" tabindex="0" aria-sort="none">状态<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="name" title="点击排序" tabindex="0" aria-sort="none">节点名称<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="country" title="点击排序" tabindex="0" aria-sort="none">地区<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="os" title="点击排序" tabindex="0" aria-sort="none">系统/架构/虚拟化<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="cpu" title="点击排序" tabindex="0" aria-sort="none">CPU<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="ram" title="点击排序" tabindex="0" aria-sort="none">内存<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="disk" title="点击排序" tabindex="0" aria-sort="none">磁盘<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="traffic" title="点击排序" tabindex="0" aria-sort="none">流量(入|出)<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="nin" title="点击排序" tabindex="0" aria-sort="none">下行<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="nout" title="点击排序" tabindex="0" aria-sort="none">上行<span class="sort-arrow" aria-hidden="true"></span></th><th data-sort="updated" title="点击排序" tabindex="0" aria-sort="none">更新<span class="sort-arrow" aria-hidden="true"></span></th></tr>
                 </thead>
                 <tbody id="ajax-table">
                   ${tableBodyHtml || '<tr><td colspan="11" style="text-align:center;">暂无数据</td></tr>'}
@@ -2757,7 +2767,7 @@ Invoke-Expression $script
 
           <div id="view-map" class="view-panel">
             <div class="data-notice"><span id="map-status" role="status">正在加载地区分布…</span><button id="map-retry" class="ui-button" onclick="initMap()" hidden>重新加载地图</button></div>
-            <div id="map-container"></div>
+            <div id="map-container"><div class="map-fallback"><div class="map-fallback-title">地图加载失败，以下为节点地区分布</div><div class="map-region-list">${Object.entries(countryStats).map(([code, count]) => `<span class="map-region" title="${escapeHtml(code)}">${flagHtml(code, true)}${regionLabel(code) ? ' ' + regionLabel(code) : ''} <b>${count}</b> 台</span>`).join('') || '<span class="map-region">暂无地区数据</span>'}</div></div></div>
           </div>
           
           <div id="rankModal" class="modal">
@@ -2952,6 +2962,34 @@ Invoke-Expression $script
               document.getElementById('filter-empty').hidden = count > 0 || !document.querySelector('.vps-card');
           }
 
+          // 表格排序：状态保存在变量里，4 秒局部刷新后重新应用，不被新数据冲掉。
+          let sortKey = ''; let sortDir = 1;
+          function applySort() {
+              if (!sortKey) return;
+              const tbody = document.getElementById('ajax-table');
+              if (!tbody) return;
+              const rows = Array.from(tbody.querySelectorAll('tr[data-id]'));
+              rows.sort((a, b) => {
+                  const av = a.dataset['sort' + sortKey[0].toUpperCase() + sortKey.slice(1)] || '';
+                  const bv = b.dataset['sort' + sortKey[0].toUpperCase() + sortKey.slice(1)] || '';
+                  const an = parseFloat(av), bn = parseFloat(bv);
+                  const cmp = (!isNaN(an) && !isNaN(bn) && av !== '' && bv !== '') ? an - bn : String(av).localeCompare(String(bv), 'zh-CN');
+                  return cmp * sortDir;
+              });
+              rows.forEach(r => tbody.appendChild(r));
+          }
+          document.querySelectorAll('#view-table th[data-sort]').forEach(th => {
+              th.addEventListener('click', () => {
+                  const key = th.dataset.sort;
+                  if (sortKey === key) sortDir = -sortDir; else { sortKey = key; sortDir = 1; }
+                  document.querySelectorAll('#view-table th[data-sort]').forEach(h => { h.removeAttribute('data-dir'); h.setAttribute('aria-sort', 'none'); });
+                  th.dataset.dir = sortDir === 1 ? 'asc' : 'desc';
+                  th.setAttribute('aria-sort', sortDir === 1 ? 'ascending' : 'descending');
+                  applySort();
+              });
+              th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); th.click(); } });
+          });
+
           let markersLayer; let geoJsonLayer; let worldGeoJson = null; let currentMapDataStr = "";
 
           const countryCoords = {
@@ -2962,6 +3000,7 @@ Invoke-Expression $script
           async function initMap() {
             document.getElementById('map-status').textContent = '正在加载地区分布…';
             document.getElementById('map-retry').hidden = true;
+            document.getElementById('map-container').classList.remove('map-failed');
             try {
                 if (!window.L) throw new Error('地图组件未加载');
                 if (!window.myMap) window.myMap = L.map('map-container', { zoomControl: true, attributionControl: false, minZoom: 1 }).setView([30, 10], 2);
@@ -2970,9 +3009,13 @@ Invoke-Expression $script
                 worldGeoJson = await res.json();
                 currentMapDataStr = '';
                 drawMarkers();
+                document.getElementById('map-container').classList.add('map-ready');
+                document.getElementById('map-container').classList.remove('map-failed');
                 document.getElementById('map-status').textContent = '展示所有公开节点的地区分布';
             } catch (e) {
-                document.getElementById('map-status').textContent = '地图加载失败，卡片和表格仍可使用。';
+                document.getElementById('map-container').classList.add('map-ready');
+                document.getElementById('map-container').classList.add('map-failed');
+                document.getElementById('map-status').textContent = '地图加载失败，已显示地区列表；卡片和表格仍可使用。';
                 document.getElementById('map-retry').hidden = false;
             }
           }
@@ -3048,7 +3091,7 @@ Invoke-Expression $script
               setTkTarget('g:gassets', window.currentGlobalAssets);
 
               if (window.NumTicker) window.NumTicker.sync(document);
-              drawMarkers(); applyFilter(); updateAgo();
+              drawMarkers(); applySort(); applyFilter(); updateAgo();
             } catch (e) {}
           }, 4000);
         </script>

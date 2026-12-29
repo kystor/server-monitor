@@ -132,18 +132,39 @@ export const TERMINAL_CLIENT_JS = String.raw`
     navigator.clipboard.writeText(text).then(function () { toast('选中内容已复制'); }, fallback);
   }
 
+  // 未连接提示只保留一处：横幅（含重连按钮）出现时页眉状态文字不再重复同一件事；
+  // 横幅收起后恢复页眉文字（如已连接）。同时同步复制/发送的可用状态。
+  var bannerVisible = false;
+  var statusText = '';
+  function syncTerminalActions() {
+    ['btn-copy-output', 'btn-send'].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.disabled = !terminalReady;
+      el.title = terminalReady ? '' : '终端未连接，连接后可用';
+      if (el.setAttribute) el.setAttribute('aria-disabled', String(!terminalReady));
+    });
+  }
+  function renderStatusText() {
+    var meta = $('meta');
+    if (meta) meta.textContent = bannerVisible ? '' : statusText;
+  }
   function setStatus(kind, text) {
     var dot = $('dot');
     if (dot) dot.className = 'dot ' + (kind || '');
-    var meta = $('meta');
-    if (meta) meta.textContent = text || '';
+    statusText = text || '';
+    renderStatusText();
+    syncTerminalActions();
   }
 
   function setBanner(show, text) {
     var b = $('banner');
     if (!b) return;
     if (text) $('banner-text').textContent = text;
+    bannerVisible = !!show;
     b.classList.toggle('hidden', !show);
+    renderStatusText();
+    syncTerminalActions();
   }
 
   function wsURL(raw) {
@@ -254,9 +275,8 @@ export const TERMINAL_CLIENT_JS = String.raw`
     if (msg.type === 'abort') {
       terminalReady = false;
       pendingInput = [];
-      setBanner(true, '连接中断，正在尝试恢复…');
+      setBanner(true, msg.message ? '连接中断：' + msg.message + '，正在尝试恢复…' : '连接中断，正在尝试恢复…');
       setStatus('', '已中断');
-      if (msg.message) toast(msg.message);
       scheduleReconnect(msg.message ? '连接中断：' + msg.message : '连接中断');
       return;
     }
@@ -272,7 +292,6 @@ export const TERMINAL_CLIENT_JS = String.raw`
       clearInterval(pingTimer);
       setStatus('offline', '会话已结束');
       setBanner(false);
-      toast('终端会话已结束');
     }
   }
 
@@ -408,7 +427,6 @@ export const TERMINAL_CLIENT_JS = String.raw`
   function failStart(message) {
     terminalReady = false;
     setStatus('offline', '会话创建失败');
-    toast(message);
     setBanner(true, message);
   }
 
@@ -1011,7 +1029,7 @@ export const TERMINAL_CLIENT_JS = String.raw`
   function boot() {
     if (!window.Terminal) {
       setStatus('offline', 'xterm 资源加载失败');
-      toast('终端资源加载失败，请刷新页面；仍失败时检查本站静态资源请求');
+      setBanner(true, '终端资源加载失败，请刷新页面；仍失败时检查本站静态资源请求');
       return;
     }
     // 管理员正在操作终端时，也把指标频率保持在 admin 档（5s）。

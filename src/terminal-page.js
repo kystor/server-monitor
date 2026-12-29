@@ -26,14 +26,16 @@ body{background:var(--bg);color:var(--text);overflow:hidden;font:14px/1.5 "Segoe
 button,textarea,input{font:inherit}
 button,a{touch-action:manipulation}
 button{cursor:pointer}
-button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px;box-shadow:0 0 0 6px rgba(145,184,255,.28)}
+button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+button.copy-primary:disabled,button.send:disabled{background:#233650;border-color:var(--line);color:var(--muted)}
 #app{position:fixed;left:0;right:0;top:var(--visible-top,0px);height:var(--visible-height,100dvh);display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
 header{flex:none;background:var(--panel);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;align-items:center;gap:20px}
-.terminal-info{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.terminal-info{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
 .terminal-info>div{min-width:0}
-.title{display:block;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.title{display:block;font-weight:650;line-height:1.35;white-space:normal;overflow-wrap:anywhere;text-align:left;text-indent:0}
 .meta{font-size:12px;color:var(--muted)}
-.dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--warn)}
+.dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--warn);margin-top:6px}
 .dot.online{background:var(--green)}
 .dot.offline{background:var(--danger)}
 .terminal-toolbar{display:flex;align-items:center;gap:8px}
@@ -103,7 +105,7 @@ main{padding:8px 6px 0}
 .dock-row{display:grid;grid-template-columns:auto 1fr auto}
 .dock textarea{grid-column:1/3;grid-row:1;font-size:16px;width:100%}
 .dock .send{grid-column:3;grid-row:1}
-.dock #btn-history,.dock #btn-snippets{grid-row:2;justify-self:start;min-height:40px}
+.dock #btn-history,.dock #btn-snippets{grid-row:2;justify-self:start;min-height:44px}
 .hint{display:none}
 .modal{padding:10px}
 .modal .box{padding:18px}
@@ -127,7 +129,7 @@ main{padding:8px 6px 0}
     <div class="terminal-info"><span id="dot" class="dot" aria-hidden="true"></span><div><span class="title">${escapeHtml(config.nodeName)}</span><span class="meta" id="meta" role="status">连接中…</span></div></div>
     <div class="terminal-toolbar">
       <a class="back-link" href="${escapeHtml(config.adminPath)}">返回节点</a>
-      <button id="btn-copy-output" class="copy-primary" type="button">复制输出</button>
+      <button id="btn-copy-output" class="copy-primary" type="button" disabled title="终端未连接，连接后可用">复制输出</button>
       <a id="login-again" class="back-link hidden" href="/login">重新登录</a>
       <button id="btn-reconnect" type="button">重连</button>
       <details class="terminal-more"><summary>更多</summary><div class="more-menu">
@@ -149,7 +151,7 @@ main{padding:8px 6px 0}
       <button id="btn-history" type="button" title="Alt+↑">历史</button>
       <button id="btn-snippets" type="button">快捷命令</button>
       <textarea id="cmd" aria-label="终端命令" rows="1" spellcheck="false" placeholder="输入命令…"></textarea>
-      <button id="btn-send" class="send" type="button">发送</button>
+      <button id="btn-send" class="send" type="button" disabled title="终端未连接，连接后可用">发送</button>
     </div>
     <div class="hint">
       <span>Alt+↑ 历史</span><span>Tab 补全</span><span>Ctrl+Enter 多行</span>
