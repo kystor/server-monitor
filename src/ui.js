@@ -404,14 +404,16 @@ export function flagHtml(countryCode, small = false) {
 }
 
 // 公开前台顶部栏（毛玻璃）；后台仍用左侧栏 navigationHtml，两者共用设计变量。
-export function topbarHtml(adminPath, active, showAdmin = true) {
+export function topbarHtml(adminPath, active, showAdmin = true, siteTitle = '') {
+  const brand = escapeHtml(String(siteTitle || '').trim() || 'CF Monitor');
   const icon = '<svg class="nav-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
-  return `<a class="skip-link" href="#workspace">跳到主要内容</a><header class="app-topbar"><a class="app-brand" href="/">${BRAND_MARK}CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav></header>`;
+  return `<a class="skip-link" href="#workspace">跳到主要内容</a><header class="app-topbar"><a class="app-brand" href="/">${BRAND_MARK}${brand}</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav></header>`;
 }
 
-export function navigationHtml(adminPath, active, showAdmin = true) {
+export function navigationHtml(adminPath, active, showAdmin = true, siteTitle = '') {
+  const brand = escapeHtml(String(siteTitle || '').trim() || 'CF Monitor');
   const icon = '<svg class="nav-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
-  return `<a class="skip-link" href="#workspace">跳到主要内容</a><aside class="app-nav"><a class="app-brand" href="/">${BRAND_MARK}CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav><div class="nav-foot">服务器监控工作台<br>节点 · 指标 · 终端</div></aside>`;
+  return `<a class="skip-link" href="#workspace">跳到主要内容</a><aside class="app-nav"><a class="app-brand" href="/">${BRAND_MARK}${brand}</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav><div class="nav-foot">服务器监控工作台<br>节点 · 指标 · 终端</div></aside>`;
 }
 
 // 所有页面共享的键盘操作：设置深链接、表单标签以及原生弹窗焦点管理。

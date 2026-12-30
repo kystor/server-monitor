@@ -257,7 +257,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
     const clientIp = request.headers.get('CF-Connecting-IP') || '';
     const isUpgrade = (request.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
     if (request.method === 'GET' && url.pathname === '/login') {
-      return new Response(loginPageHtml(url.searchParams.get('next') || sys.admin_path, sys.theme), {
+      return new Response(loginPageHtml(url.searchParams.get('next') || sys.admin_path, sys.theme, sys.site_title), {
         headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY' },
       });
     }
@@ -1207,7 +1207,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
         <style>${themeStyles}</style>
       </head>
       <body class="${sys.theme || 'theme1'}">
-        ${navigationHtml(sys.admin_path, 'admin')}
+        ${navigationHtml(sys.admin_path, 'admin', true, sys.site_title)}
         <main class="workspace" id="workspace"><div class="container">
         <div class="page-heading"><div><h1>节点管理</h1><p>连接服务器，管理配置与日常运维。</p></div><a class="ui-button" href="/">查看监控</a></div>
         <p id="admin-feedback" class="inline-feedback" role="status" hidden></p>
@@ -2207,7 +2207,7 @@ Invoke-Expression $script
         </head>
         <body class="${sys.theme || 'theme1'}">
           <script>window.__NUM_ANIM__ = ${sys.num_anim !== 'false'};</script>
-          ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
+          ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true', sys.site_title)}
           <main class="workspace-top" id="workspace"><div class="container">
             <div style="margin-bottom: 20px;">
               <a href="/" style="color: #3b82f6; text-decoration: none; font-weight: bold; font-size: 16px; display:inline-flex; align-items:center;">← 返回大盘</a>
@@ -2696,7 +2696,7 @@ Invoke-Expression $script
       </head>
       <body class="${sys.theme || 'theme1'}">
         <script>window.__srvNow = ${now}; window.__pageAt = Date.now(); window.__NUM_ANIM__ = ${sys.num_anim !== 'false'};</script>
-        ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true')}
+        ${topbarHtml(sys.admin_path, 'overview', sys.show_admin_btn === 'true', sys.site_title)}
         <main class="workspace-top" id="workspace"><div class="container" id="app-container">
           
           <div class="header" style="flex-wrap: wrap; gap: 15px;">
