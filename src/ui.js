@@ -1,6 +1,8 @@
 // 三个工作台页面共用设计变量和导航；主题与自定义 CSS 仍由原有设置加载。
 // 标签页图标：深蓝底 + 蓝紫粉渐变脉冲线，与深色毛玻璃主题一致；所有页面共用这一处。
 export const FAVICON_LINK = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='g'%20x1='0'%20y1='0'%20x2='1'%20y2='1'%3E%3Cstop%20offset='0'%20stop-color='%2338bdf8'/%3E%3Cstop%20offset='.55'%20stop-color='%23818cf8'/%3E%3Cstop%20offset='1'%20stop-color='%23e879f9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='%23101b2b'/%3E%3Cpolyline%20points='8,34%2022,34%2028,18%2037,48%2043,34%2056,34'%20fill='none'%20stroke='url(%23g)'%20stroke-width='6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">`;
+// 品牌图标与 favicon 同款：深蓝圆角底 + 蓝紫粉渐变脉冲线。
+export const BRAND_MARK = `<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><defs><linearGradient id="brand-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#e879f9"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="#101b2b"/><polyline points="8,34 22,34 28,18 37,48 43,34 56,34" fill="none" stroke="url(#brand-g)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
 export const UI_STYLES = String.raw`
 :root{--ui-bg:#f6f8fb;--ui-body-bg:radial-gradient(1200px 600px at 80% -10%,#e8f0fe 0,transparent 60%),var(--ui-bg);--ui-surface:#fff;--ui-surface-2:#f8fafc;--ui-input:#fff;--ui-track:#e8eef5;--ui-text:#17233b;--ui-muted:#64748b;--ui-line:#e5eaf1;--ui-input-line:#d7e0ec;--ui-hover-line:#b9cdf3;--ui-accent:#2563eb;--ui-soft:#eff6ff;--ui-good:#16a34a;--ui-good-bg:#f0fdf4;--ui-good-line:#bbf7d0;--ui-bad:#dc2626;--ui-bad-bg:#fef2f2;--ui-bad-line:#fecaca;--ui-warn:#d97706;--ui-badge-bg:#f1f5f9;--ui-badge-text:#475569;--ui-badge-line:#e2e8f0;--ui-glass-filter:none;--ui-nav-bg:rgba(255,255,255,.86);--ui-nav-text:#334155;--ui-nav-muted:#64748b;--ui-nav-line:#e5eaf1;--ui-nav-hover:rgba(37,99,235,.08);--ui-nav-active:linear-gradient(90deg,rgba(37,99,235,.14),rgba(6,182,212,.10));--ui-nav-active-text:#1d4ed8;--ui-btn-bg:rgba(255,255,255,.72);--ui-btn-hover:rgba(37,99,235,.07);--ui-primary:#2563eb;--ui-primary-hover:#1d4ed8;--ui-radius:16px;--ui-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px -12px rgba(15,23,42,.08);--ui-font:"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
 
@@ -28,7 +30,7 @@ h3{font-size:16px}
 
 .app-nav{backdrop-filter:var(--ui-glass-filter);-webkit-backdrop-filter:var(--ui-glass-filter);position:fixed;inset:0 auto 0 0;width:212px;background:var(--ui-nav-bg);color:var(--ui-nav-text);padding:28px 16px;box-shadow:1px 0 0 var(--ui-nav-line);display:flex;flex-direction:column;z-index:50}
 .app-brand{display:flex;align-items:center;gap:10px;color:var(--ui-text);text-decoration:none;font-size:17px;font-weight:700;margin:0 8px 36px}
-.brand-mark{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#06b6d4);color:#fff;font:700 18px monospace;box-shadow:0 6px 16px -6px rgba(59,130,246,.7)}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:10px;overflow:hidden;flex:none;box-shadow:0 6px 16px -6px rgba(59,130,246,.7)}.brand-mark svg{width:100%;height:100%;display:block}
 .app-nav nav{display:grid;gap:8px}
 .app-nav nav a{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:44px;border-radius:8px;text-decoration:none;color:inherit}
 .app-nav nav a{transition:background .15s,color .15s}
@@ -404,12 +406,12 @@ export function flagHtml(countryCode, small = false) {
 // 公开前台顶部栏（毛玻璃）；后台仍用左侧栏 navigationHtml，两者共用设计变量。
 export function topbarHtml(adminPath, active, showAdmin = true) {
   const icon = '<svg class="nav-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
-  return `<a class="skip-link" href="#workspace">跳到主要内容</a><header class="app-topbar"><a class="app-brand" href="/"><span class="brand-mark" aria-hidden="true">⌁</span>CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav></header>`;
+  return `<a class="skip-link" href="#workspace">跳到主要内容</a><header class="app-topbar"><a class="app-brand" href="/">${BRAND_MARK}CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav></header>`;
 }
 
 export function navigationHtml(adminPath, active, showAdmin = true) {
   const icon = '<svg class="nav-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>';
-  return `<a class="skip-link" href="#workspace">跳到主要内容</a><aside class="app-nav"><a class="app-brand" href="/"><span class="brand-mark" aria-hidden="true">⌁</span>CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav><div class="nav-foot">服务器监控工作台<br>节点 · 指标 · 终端</div></aside>`;
+  return `<a class="skip-link" href="#workspace">跳到主要内容</a><aside class="app-nav"><a class="app-brand" href="/">${BRAND_MARK}CF Monitor</a><nav aria-label="主导航"><a href="/" ${active === 'overview' ? 'aria-current="page"' : ''}>${icon}监控概览</a>${showAdmin ? `<a href="${escapeHtml(adminPath)}#nodes" ${active === 'admin' ? 'aria-current="page"' : ''}>${icon}管理后台</a>` : ''}</nav><div class="nav-foot">服务器监控工作台<br>节点 · 指标 · 终端</div></aside>`;
 }
 
 // 所有页面共享的键盘操作：设置深链接、表单标签以及原生弹窗焦点管理。
