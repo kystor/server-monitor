@@ -119,7 +119,7 @@ input[readonly]{background:var(--ui-bg)}
 .asset-details .ui-button{font-size:12px;min-height:32px;margin-left:12px}
 .group-header{display:flex;align-items:center;gap:12px;font-size:15px;font-weight:700;margin:18px 0 12px}
 .group-header:after{content:'';flex:1;height:1px;background:var(--ui-line)}
-.grid-container{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:18px;align-items:stretch}
+.grid-container{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
 .vps-card{display:flex;gap:20px;height:100%;padding:20px;background:var(--ui-surface);border:1px solid var(--ui-line);border-radius:var(--ui-radius);box-shadow:var(--ui-shadow);text-decoration:none;color:inherit;min-width:0;transition:border-color .15s,box-shadow .15s,transform .15s}
 .vps-card:hover{border-color:var(--ui-hover-line);box-shadow:0 2px 4px rgba(15,23,42,.05),0 16px 32px -16px rgba(15,23,42,.16);transform:translateY(-1px)}
 .card-left{flex:1.2;min-width:0}
