@@ -2932,14 +2932,16 @@ Invoke-Expression $script
             localStorage.setItem('monitor_preferred_view', viewName);
 
             if (viewName === 'map') {
-              if (!mapInitialized) { initMap(); mapInitialized = true; } 
-              else if (window.myMap) { window.myMap.invalidateSize(); }
+              if (!mapInitialized) { initMap(); mapInitialized = true; }
+              else if (window.myMap) { window.myMap.invalidateSize(); focusMap(window.currentFilter); }
             }
             applyFilter();
           }
 
           function setFilter(code) {
               window.currentFilter = code; applyFilter();
+              // 选地区时地图同步聚焦并高亮；只在这里动视角，4 秒刷新不重置用户缩放/拖动。
+              currentMapDataStr = ''; drawMarkers(); focusMap(code);
           }
 
           function applyFilter() {
@@ -2961,7 +2963,7 @@ Invoke-Expression $script
                   const grid = header.nextElementSibling;
                   header.hidden = grid && !Array.from(grid.querySelectorAll('.vps-card')).some(el => !el.hidden);
               });
-              document.getElementById('results-meta').textContent = '显示 ' + count + ' 个节点' + (document.getElementById('view-map').classList.contains('active') ? ' · 地图展示所有地区分布' : ' · 每 4 秒刷新');
+              document.getElementById('results-meta').textContent = '显示 ' + count + ' 个节点' + (document.getElementById('view-map').classList.contains('active') ? (window.currentFilter === 'all' ? ' · 地图展示所有地区分布' : ' · 地图已聚焦所选地区') : ' · 每 4 秒刷新');
               document.getElementById('filter-empty').hidden = count > 0 || !document.querySelector('.vps-card');
           }
 
@@ -3000,6 +3002,23 @@ Invoke-Expression $script
           };
           const iso2To3 = { "US":"USA","CN":"CHN","JP":"JPN","HK":"HKG","SG":"SGP","KR":"KOR","DE":"DEU","GB":"GBR", "NL":"NLD","FR":"FRA","CA":"CAN","AU":"AUS","IN":"IND","BR":"BRA","RU":"RUS","ZA":"ZAF", "TW":"TWN","IT":"ITA","SE":"SWE","CH":"CHE","ES":"ESP","PL":"POL","FI":"FIN","NO":"NOR", "DK":"DNK","IE":"IRL","AT":"AUT","TR":"TUR","AE":"ARE","MY":"MYS","TH":"THA","VN":"VNM", "PH":"PHL","ID":"IDN" };
 
+          // 各地区聚焦缩放：大国拉远、小地区拉近；没坐标的地区保持当前视角不报错。
+          const countryZoom = { US:4, CN:4, RU:3, CA:3, AU:4, BR:4, HK:6, SG:6, TW:6, AE:6 };
+          function focusMap(code) {
+            if (!window.myMap || !document.getElementById('view-map').classList.contains('active')) return;
+            const status = document.getElementById('map-status');
+            if (!code || code === 'all') {
+              window.myMap.flyTo([30, 10], 2, { duration: 0.8 });
+              if (status) status.textContent = '展示所有公开节点的地区分布';
+              return;
+            }
+            const upper = String(code).toUpperCase();
+            const coords = countryCoords[upper];
+            if (!coords) return;
+            window.myMap.flyTo(coords, countryZoom[upper] || 5, { duration: 0.8 });
+            if (status) status.textContent = '已聚焦所选地区，点「全部」恢复全球视图';
+          }
+
           async function initMap() {
             document.getElementById('map-status').textContent = '正在加载地区分布…';
             document.getElementById('map-retry').hidden = true;
@@ -3015,6 +3034,7 @@ Invoke-Expression $script
                 document.getElementById('map-container').classList.add('map-ready');
                 document.getElementById('map-container').classList.remove('map-failed');
                 document.getElementById('map-status').textContent = '展示所有公开节点的地区分布';
+                focusMap(window.currentFilter);
             } catch (e) {
                 document.getElementById('map-container').classList.add('map-ready');
                 document.getElementById('map-container').classList.add('map-failed');
@@ -3047,16 +3067,23 @@ Invoke-Expression $script
                 activeIso3['MAC'] = true;
             }
 
+            const selectedCode = (window.currentFilter && window.currentFilter !== 'all') ? String(window.currentFilter).toUpperCase() : '';
+            const selectedIso3 = iso2To3[selectedCode] || '';
             geoJsonLayer = L.geoJSON(worldGeoJson, {
                 style: function(feature) {
                     const isActive = activeIso3[feature.id];
+                    const isSelected = selectedIso3 && feature.id === selectedIso3;
+                    if (isSelected) return { fillColor: '#34d399', weight: 2, opacity: 1, color: '#a7f3d0', fillOpacity: 1 };
+                    if (isActive && selectedIso3) return { fillColor: '#10b981', weight: 1, opacity: 1, color: isDark ? '#1a202c' : '#ffffff', fillOpacity: 0.35 };
                     return { fillColor: isActive ? '#10b981' : (isDark ? '#2a303c' : '#d5dce2'), weight: 1, opacity: 1, color: isDark ? '#1a202c' : '#ffffff', fillOpacity: 1 };
                 }
             }).addTo(window.myMap);
 
             for (const [code, count] of Object.entries(data)) {
               if(countryCoords[code]) {
-                const icon = L.divIcon({ className: 'custom-map-badge', html: \`<div>\${count}</div>\`, iconSize: [22,22] });
+                const isSelected = code === selectedCode;
+                const badgeStyle = isSelected ? ' style="background:#059669;transform:scale(1.35);box-shadow:0 0 0 4px rgba(52,211,153,.45)"' : (selectedCode ? ' style="opacity:.55"' : '');
+                const icon = L.divIcon({ className: 'custom-map-badge', html: \`<div\${badgeStyle}>\${count}</div>\`, iconSize: [22,22] });
                 L.marker(countryCoords[code], {icon: icon}).addTo(markersLayer);
               }
             }
