@@ -1,4 +1,4 @@
-import { UI_STYLES } from './ui.js';
+import { UI_STYLES, FAVICON_LINK } from './ui.js';
 
 export function loginPageHtml(next, theme) {
   const themeClass = /^theme[1-8]$/.test(String(theme || '')) ? theme : 'theme1';
@@ -6,7 +6,7 @@ export function loginPageHtml(next, theme) {
   const target = String(next).startsWith('/') && !String(next).startsWith('//') && !/[\\\\\r\n]/.test(next) ? String(next) : '/';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>登录 · CF Monitor</title><style>${UI_STYLES}
+<title>登录 · CF Monitor</title>${FAVICON_LINK}<style>${UI_STYLES}
 html,body{min-height:100dvh}
 body{margin:0;background:var(--ui-body-bg);background-attachment:fixed;background-repeat:no-repeat;color:var(--ui-text);font-family:"Segoe UI","PingFang SC",sans-serif}
 main{max-width:420px;min-height:100dvh;margin:0 auto;padding:24px;display:grid;place-items:center}form{width:100%;display:grid;gap:16px;padding:32px;background:var(--ui-surface);backdrop-filter:var(--ui-glass-filter);-webkit-backdrop-filter:var(--ui-glass-filter);border:1px solid var(--ui-line);border-radius:18px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 24px 48px -20px rgba(15,23,42,.18)}

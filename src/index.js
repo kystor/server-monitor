@@ -1,6 +1,6 @@
 import { terminalAssetResponse } from './terminal-assets.js';
 import { trafficUpdate } from './traffic.js';
-import { UI_STYLES, UI_CLIENT_JS, navigationHtml, topbarHtml, flagHtml, escapeHtml } from './ui.js';
+import { UI_STYLES, UI_CLIENT_JS, FAVICON_LINK, navigationHtml, topbarHtml, flagHtml, escapeHtml } from './ui.js';
 import { loadIdentity, authenticate, changeLogin, loginCookie } from './identity.js';
 import { loginPageHtml } from './login-page.js';
 import {
@@ -1202,6 +1202,7 @@ async function handleRequest(request, env, ctx, updateAttempt = 0) {
       <head>
         <meta charset="UTF-8">
         <title>${sys.admin_title}</title>
+        ${FAVICON_LINK}
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>${themeStyles}</style>
       </head>
@@ -2200,6 +2201,7 @@ Invoke-Expression $script
           <meta charset="UTF-8">
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
           <title>${server.name} - ${sys.site_title}</title>
+          ${FAVICON_LINK}
           ${sys.custom_head || ''}
           <style>${themeStyles}</style>
         </head>
@@ -2686,6 +2688,7 @@ Invoke-Expression $script
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>${sys.site_title}</title>
+        ${FAVICON_LINK}
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
         <script id="map-data" type="application/json">${JSON.stringify(countryStats)}</script>
         ${sys.custom_head || ''}

@@ -1,4 +1,4 @@
-import { UI_CLIENT_JS, escapeHtml } from './ui.js';
+import { UI_CLIENT_JS, FAVICON_LINK, escapeHtml } from './ui.js';
 
 export function terminalPageHtml(config) {
   const cfg = JSON.stringify({
@@ -16,6 +16,7 @@ export function terminalPageHtml(config) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>终端 · ${escapeHtml(config.nodeName)}</title>
+${FAVICON_LINK}
 <link rel="stylesheet" href="/terminal-assets/xterm-6.0.0.css">
 <style>
 :root{color-scheme:dark;--bg:#101b2b;--panel:#19283b;--line:#35475d;--text:#e2eaf5;--muted:#aabbd0;--accent:#91b8ff;--green:#75d3a9;--danger:#ff9da0;--warn:#f1c46b}
